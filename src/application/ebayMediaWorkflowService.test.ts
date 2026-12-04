@@ -160,3 +160,22 @@ it("does not start work for a pre-aborted confirmation and releases capacity eve
   await expect(workflow.confirm(await prepare(), {} as AbortSignal)).rejects.toMatchObject({ code: "unavailable" });
   expect(repository.claim).not.toHaveBeenCalled(); const lease = acquirePhotoCapacity(); releasePhotoCapacity(lease);
 });
+
+it.each([false, true])("carries the same original minimum confirmation/review deadline through every positive boundary (%s)", async nearReviewExpiry => {
+  const review = await prepare();
+  if (nearReviewExpiry) now = Date.parse(review.expiresAt) - 10_000;
+  const expected = Math.min(Date.parse(review.expiresAt), now + FAKE_MEDIA_OPERATION_MS);
+  deps.derive.mockImplementationOnce(async () => { now += 1000; return photo; });
+  await workflow.confirm(review);
+  const guard = repository.claim.mock.calls[0][1];
+  expect(Date.parse(guard.authorizationUntil)).toBe(expected);
+  expect(repository.fence.mock.calls[0][2]).toBe(guard);
+  expect(repository.beforeSend.mock.calls[0][1]).toBe(guard);
+  for (const call of repository.acknowledge.mock.calls) expect(call[2].guard).toBe(guard);
+});
+it("makes the database authorization the last blocking check before the fake send", async () => {
+  await workflow.confirm(await prepare());
+  const authorization = repository.beforeSend.mock.invocationCallOrder[0], send = deps.create.mock.invocationCallOrder[0];
+  expect(deps.session.mock.invocationCallOrder.filter(order => order < send).every(order => order < authorization)).toBe(true);
+  expect(repository.snapshot.mock.invocationCallOrder.filter(order => order < send).every(order => order < authorization)).toBe(true);
+});

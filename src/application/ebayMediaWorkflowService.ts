@@ -74,20 +74,22 @@ export function createFakeMediaWorkflow(deps: FakeMediaDependencies, clock = () 
       }
       const controller = new AbortController(), timer = setTimeout(() => controller.abort(), FAKE_MEDIA_OPERATION_MS);
       const deadline = monotonic() + FAKE_MEDIA_OPERATION_MS;
+      const guard: RealMediaReviewGuard = { ...record.guard,
+        authorizationUntil: new Date(Math.min(record.expires, clock().getTime() + FAKE_MEDIA_OPERATION_MS)).toISOString() };
       let claim: RealMediaClaim | undefined;
       try {
         const signal = AbortSignal.any([controller.signal, ...(callerSignal ? [callerSignal] : [])]);
         await current(record, signal, deadline); const b = record.guard.binding;
         claim = await deps.repository.claim({ ownerId: b.ownerId, listingId: b.listingId, imageId: b.imageId, listingVersion: b.listingVersion,
-          configHash: b.configHash, sessionHash: record.sessionHash, actionHash: record.actionHash, recipe: record.recipe }, record.guard);
+          configHash: b.configHash, sessionHash: record.sessionHash, actionHash: record.actionHash, recipe: record.recipe }, guard);
         check(record, signal, deadline);
         const photo = await deps.derive(b.ownerId, b.listingId, b.listingVersion, b.imageId, signal, capacity);
         await current(record, signal, deadline); const data = content(photo, record.recipe); check(record, signal, deadline);
-        claim = await deps.repository.fence(claim, data, record.guard);
+        claim = await deps.repository.fence(claim, data, guard);
         await current(record, signal, deadline);
-        await deps.repository.beforeSend(claim, record.guard);
         const actor = await session(); check(record, signal, deadline);
         if (mediaSessionHash(actor.ownerId, actor.id) !== record.sessionHash) throw new FakeMediaError("stale");
+        await deps.repository.beforeSend(claim, guard);
         content(photo, record.recipe); // Exact immutable-fenced bytes, immediately before the single fake send.
         check(record, signal, deadline); if (Date.parse(actor.expiresAt) <= clock().getTime()) throw new FakeMediaError("stale");
         const sendSignal = AbortSignal.any([signal, AbortSignal.timeout(FAKE_MEDIA_SEND_MS)]);
@@ -100,10 +102,10 @@ export function createFakeMediaWorkflow(deps: FakeMediaDependencies, clock = () 
           let responseOnly = lateResponse;
           try { await current(record, signal, deadline); content(photo, record.recipe); check(record, signal, deadline); } catch { responseOnly = true; }
           try {
-            const result = await deps.repository.acknowledge(claim, proof, { guard: record.guard, responseOnly });
+            const result = await deps.repository.acknowledge(claim, proof, { guard, responseOnly });
             if (result.associated) {
               try { await current(record, signal, deadline); content(photo, record.recipe); check(record, signal, deadline); }
-              catch { return summary(await deps.repository.acknowledge(claim, proof, { guard: record.guard, responseOnly: true })); }
+              catch { return summary(await deps.repository.acknowledge(claim, proof, { guard, responseOnly: true })); }
             }
             return summary(result);
           }

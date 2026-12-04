@@ -33,7 +33,12 @@ export interface RealMediaBinding {
   sellerKey: string; sourceVersion: string; imageOrder: number;
 }
 export interface RealMediaSnapshot extends RealMediaBinding { mediaGrant: boolean; accessExpiresAt: string | null }
-export interface RealMediaReviewGuard { binding: RealMediaSnapshot; sessionId: string; leaseDeadline?: string }
+export interface RealMediaReviewGuard {
+  binding: RealMediaSnapshot; sessionId: string; leaseDeadline?: string;
+  // Trusted composition's ORIGINAL review/confirmation ceiling; never a browser value.
+  // Required for positive normal operations; the stored SQL ceiling can only be shorter.
+  authorizationUntil?: string;
+}
 export const mediaSessionHash = (owner: string, sessionId: string) => realMediaDigest(JSON.stringify(["media-session-v1", owner, sessionId]));
 export interface RealMediaRepository {
   snapshot(owner: string, listingId: string, imageId: string): Promise<RealMediaSnapshot>;

@@ -19,6 +19,9 @@ export const ebayRealMediaAttempts = pgTable("ebay_real_media_attempts", {
   contentType: text("content_type"), encodedSize: integer("encoded_size"), width: integer("width"), height: integer("height"),
   state: text("state").notNull(), revision: integer("revision").notNull().default(0),
   claimHash: text("claim_hash").notNull(), leaseUntil: instant("lease_until"), postIntentAt: instant("post_intent_at"),
+  // Full database timestamp precision: rounding must not extend an authorization ceiling.
+  // Null is retained for capture-only and pre-hardening history, never a normal grant.
+  authorizationUntil: timestamp("authorization_until", { withTimezone: true, mode: "string" }),
   reason: text("reason"), createdAt: instant("created_at").notNull(), updatedAt: instant("updated_at").notNull(),
 }, t => [
   uniqueIndex("real_media_attempt_owner_key").on(t.id, t.ownerId),
@@ -34,6 +37,7 @@ export const ebayRealMediaAttempts = pgTable("ebay_real_media_attempts", {
   check("real_media_content", sql`(${t.sourceDigest} IS NULL OR ${t.sourceDigest} ~ '^[a-f0-9]{64}$') AND (${t.derivativeDigest} IS NULL OR ${t.derivativeDigest} ~ '^[a-f0-9]{64}$') AND (${t.contentType} IS NULL OR ${t.contentType} IN ('image/jpeg','image/png')) AND (${t.encodedSize} IS NULL OR ${t.encodedSize} BETWEEN 1 AND 10485760) AND (${t.width} IS NULL OR ${t.width} BETWEEN 1 AND 4096) AND (${t.height} IS NULL OR ${t.height} BETWEEN 1 AND 4096) AND (${t.width} IS NULL OR greatest(${t.width},${t.height}) >= 500 AND ${t.width}::bigint * ${t.height} <= 16777216)`),
   check("real_media_reason", sql`${t.reason} IS NULL OR ${t.reason} IN ('preparation','response','changed','conflict','expired')`),
   check("real_media_times", sql`isfinite(${t.createdAt}) AND isfinite(${t.updatedAt}) AND isfinite(${t.listingVersion}) AND (${t.postIntentAt} IS NULL OR isfinite(${t.postIntentAt})) AND (${t.leaseUntil} IS NULL OR isfinite(${t.leaseUntil})) AND (${t.state} <> 'preparing' OR ${t.leaseUntil} IS NOT NULL)`),
+  check("real_media_authorization_time", sql`${t.authorizationUntil} IS NULL OR (${t.operation} = 'normal' AND isfinite(${t.authorizationUntil}))`),
 ]);
 
 export const ebayRealMediaReceipts = pgTable("ebay_real_media_receipts", {

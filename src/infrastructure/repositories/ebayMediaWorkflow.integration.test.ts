@@ -17,7 +17,7 @@ import { createImageService } from "../../application/imageService";
 import { createListingService } from "../../application/listingService";
 import { EBAY_SCOPES, EBAY_READINESS_SCOPES } from "../../application/ebayConnection";
 import { PROPOSED_MEDIA_SCOPES } from "../../application/ebayMediaGrant";
-import { realMediaDigest, REAL_MEDIA_LEASE_MS, type RealMediaClaim, type RealMediaReviewGuard, type RealMediaContext } from "../../application/ebayRealMedia";
+import { realMediaDigest, type RealMediaClaim, type RealMediaReviewGuard, type RealMediaContext } from "../../application/ebayRealMedia";
 import { photoTransformer, PHOTO_RECIPE } from "../storage/photoDerivative/transformPhoto";
 import { syntheticMediaEvidence, admitRealMediaEvidence } from "../ebay/realMediaEvidence";
 import { mediaRuntime } from "../ebay/mediaRuntime";
@@ -107,13 +107,14 @@ it("rejects copied/replayed reviews and serializes simultaneous fresh reviews in
 it("reclaims a lost unfenced claim with a fresh review while retaining the original consumed action", async () => {
   const secondImage = await addPhoto(), oldReview = await prepare(), claim = harness.repository.claim.bind(harness.repository);
   let old: RealMediaClaim | undefined, input: RealMediaContext | undefined;
-  vi.spyOn(harness.repository, "claim").mockImplementationOnce(async (...args) => { input = args[0]; old = await claim(...args); throw new Error("Claim committed but reply lost"); });
+  vi.spyOn(harness.repository, "claim").mockImplementationOnce(async (...args) => { input = args[0]; old = await claim(args[0], { ...args[1]!, authorizationUntil: new Date(Date.now()+150).toISOString() }); throw new Error("Claim committed but reply lost"); });
   await expect(harness.workflow.confirm(oldReview)).rejects.toMatchObject({ code: "unavailable" }); expect(send).not.toHaveBeenCalled();
-  vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(Date.now() + REAL_MEDIA_LEASE_MS + 1);
+  await isolated.pool.query("SELECT pg_sleep_until(authorization_until+interval '20 milliseconds') FROM ebay_real_media_attempts WHERE id=$1", [old!.id]);
   expect(await confirm()).toMatchObject({ state: "confirmed", associated: true });
   const rows = await attempts(), retired = rows.find(r => r.id === old!.id)!;
   expect(rows).toHaveLength(2); expect(retired).toMatchObject({ state: "not-sent", actionHash: input!.actionHash, postIntentAt: null });
-  await expect(harness.repository.claim({ ...input!, imageId: secondImage })).rejects.toMatchObject({ code: "blocked" });
+  const replayGuard = { ...guard!, binding: await harness.repository.snapshot(owner, listingId, secondImage) };
+  await expect(harness.repository.claim({ ...input!, imageId: secondImage }, replayGuard)).rejects.toMatchObject({ code: "blocked" });
   await expect(harness.workflow.confirm(oldReview)).rejects.toMatchObject({ code: "stale" });
   await expect(harness.repository.notSent(old!)).rejects.toMatchObject({ code: "stale" }); expect(send).toHaveBeenCalledOnce();
 });
