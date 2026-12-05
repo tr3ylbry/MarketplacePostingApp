@@ -1,0 +1,38 @@
+{
+  "version": "ordinary-photo-benchmark-v1",
+  "planHash": "9148a805dd7e6d3b4927a1a334cc78ab5bedf17fa26cb76309b51ada1d0b0858",
+  "calibrationFactsHash": "fed401feb07af470bc36366d2a86331be269ea0b564da48c19ae77b7c7c3ab14",
+  "policies": [
+    {
+      "id": "decoded-exact-v1",
+      "global": 0,
+      "tile": 0,
+      "edge": 0
+    },
+    {
+      "id": "global-rgb-v1",
+      "global": 0.5,
+      "tile": 0,
+      "edge": 0
+    },
+    {
+      "id": "local-rgb-v1",
+      "global": 1,
+      "tile": 4,
+      "edge": 1
+    },
+    {
+      "id": "size-aware-local-v1",
+      "global": 1,
+      "tile": 4,
+      "edge": 1
+    }
+  ],
+  "harnessSources": {
+    "src/test/ordinaryPhotoComparison.ts": "95e2c903a306cbe6d71ace1596d6ecb3fe08a5b346b51f4e5162086ccd20a773",
+    "src/test/ordinaryPhotoFixtures.ts": "22d0e3b2bf0915abc970a424eaef4bac7f66b453d1d671141c90db00d61938de",
+    "src/test/ordinaryPhotoBenchmark.ts": "5ee2a5c05c5c6045543debe0162e2f615494c8a642daec8daeb4de9f2d0a62a7",
+    "scripts/ordinary-photo-benchmark.ts": "68631be8493a07af9f48dc1aff436ac0e55e97dff9dd889bc2fcf4a06b3bc5dc",
+    "scripts/ordinary-photo-offline.mjs": "06a9a6e55829938d751289b816ea448a73f8f2e53970672f5091fc6c56dd7336"
+  }
+}

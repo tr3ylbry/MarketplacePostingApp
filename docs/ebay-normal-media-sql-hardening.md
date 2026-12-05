@@ -1,5 +1,7 @@
 # Closed normal-media SQL authorization and history
 
+**Post-merge checkpoint — 2026-12-04:** [PR49](https://github.com/tr3ylbry/MarketplacePostingApp/pull/49) merged at `9be79179c19220377cc57df6b97d74751353c768`. [Actual merge Validate47451139970](https://github.com/tr3ylbry/MarketplacePostingApp/actions/runs/47451139970) passed lint/typecheck/build,2,789unit/component and897PostgreSQL tests; Chromium reported15passed/1flaky after its built-in retry. The initial inventory workflow's synthetic-provider statistics request reported `ECONNRESET`; its underlying cause is unproven. Earlier failures below remain history. Migration0015 is committed and remains unapplied to development at the supplied checkpoint; no fresh database verification is claimed. RA6 is complete; [RA1–RA5 and ordinary-photo policy](ordinary-photo-acceptance.md) remain proposals.
+
 RA6 implementation, 2026-12-04 (America/Phoenix). The owner authorized one draft PR against `tbryant/dev`, migration0015 if available, disposable testing and CI. No development migration, merge, provider call, key/dependency change or new runtime entry point is part of this delivery. RA1–RA5 remain pending in the [decision package](ebay-real-usable-media-decision-package.md).
 
 ## Result and boundary

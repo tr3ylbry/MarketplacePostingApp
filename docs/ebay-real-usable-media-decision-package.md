@@ -1,5 +1,7 @@
 # Real usable-media admission: contract decisions and next bounded slice
 
+**Current checkpoint — 2026-12-04:** RA6 is merged in PR49 at `9be79179c19220377cc57df6b97d74751353c768`; actual merge-push Validate passed, including one Chromium workflow on its built-in retry. Migration0015 is committed but not applied to development at the supplied checkpoint. The [ordinary-photo benchmark and concrete RA1–RA5 package](ordinary-photo-acceptance.md) supersedes the earlier next-step recommendation below. RA1–RA5 remain proposals; no production policy, real admission, normal EPS transport or Inventory permission is enabled. The pre-RA6 gap table and uncommitted wording below are preserved historical observations, not unresolved defects attributed to the merged hardening.
+
 **RA6-only authorization update — 2026-12-04:** The owner approved one still-disabled SQL-hardening draft PR, migration0015 if free, disposable testing and CI. The [RA6 implementation guide](ebay-normal-media-sql-hardening.md) records that delivery. Development migration, merge, real provider operations and RA1–RA5 remain unauthorized. The original proposal and its pre-implementation observations below are retained as dated history; their “uncommitted/no implementation” wording describes that earlier review.
 
 
