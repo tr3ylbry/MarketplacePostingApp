@@ -18,12 +18,12 @@ import * as schema from "../infrastructure/db/schema";
 vi.mock("dotenv", () => { throw Error("Private environment forbidden."); });
 vi.mock("@vercel/blob", () => { throw Error("Provider construction forbidden."); });
 
-it("upgrades populated primary history from 0013 without rewriting it, then repeats all 15 migrations safely", async () => {
+it("upgrades populated primary history from 0013 without rewriting it, then repeats the complete committed journal safely", async () => {
   const folder=await mkdtemp(join(tmpdir(),"marketplace-maximum-migration-"));
   let isolated: Awaited<ReturnType<typeof disposableVerificationDatabase>> | undefined;
   try {
     const journal=JSON.parse(await readFile("drizzle/meta/_journal.json","utf8"));
-    expect(journal.entries).toHaveLength(15);
+    expect(journal.entries).toHaveLength(16);
     const old={...journal,entries:journal.entries.slice(0,14)};
     await mkdir(join(folder,"meta")); await writeFile(join(folder,"meta/_journal.json"),JSON.stringify(old));
     for(const entry of old.entries) await copyFile("drizzle/"+entry.tag+".sql",join(folder,entry.tag+".sql"));
@@ -38,16 +38,24 @@ it("upgrades populated primary history from 0013 without rewriting it, then repe
     await db.insert(schema.listingImages).values({id:image,listingId:listing.id,storageProvider:"vercel-blob",pathname:"synthetic-owned/"+image,originalFilename:"synthetic.png",contentType:"image/png",byteSize:17,order:0,uploadedAt:sql`clock_timestamp()`});
     const media=new DrizzleEbayRealMediaRepository(db), verification=new DrizzleEbayImageVerificationRepository(db);
     const binding=await media.snapshot(owner,listing.id,image),guard={binding,sessionId:session,leaseDeadline:new Date(Date.now()+30_000).toISOString()};
-    const parent=await media.claim({ownerId:owner,listingId:listing.id,imageId:image,listingVersion:binding.listingVersion,configHash:config,recipe:"synthetic-v1",operation:"capture-only",
-      actionHash:realMediaDigest(randomUUID()),sessionHash:mediaSessionHash(owner,session)},guard);
-    const reserved=await verification.reserveVerification({parent,guard,actionHash:realMediaDigest(randomUUID()),sourceDigest:realMediaDigest("source"),derivativeDigest:realMediaDigest("derivative"),reviewUntil:new Date(Date.now()+20_000).toISOString(),policy:IMAGE_VERIFICATION_POLICY});
+    // Seed through the old committed SQL shape: current repository SELECT/INSERT
+    // includes authorization_until, which correctly does not exist before0015.
+    const parent={id:randomUUID(),ownerId:owner,listingId:listing.id,imageId:image,token:randomUUID(),revision:0,actionHash:realMediaDigest(randomUUID()),sessionHash:mediaSessionHash(owner,session)};
+    const oldParent={id:parent.id,owner_id:owner,environment:"sandbox",identity_version:"ebay-sandbox-eias-v1",seller_key:binding.sellerKey,session_hash:parent.sessionHash,action_hash:parent.actionHash,
+      operation:"capture-only",connection_id:binding.connectionId,connection_version:binding.connectionVersion,config_hash:config,grant_hash:binding.grantHash,listing_id:listing.id,listing_version:binding.listingVersion,
+      image_id:image,image_order:0,source_version:binding.sourceVersion,recipe:"synthetic-v1",state:"preparing",revision:0,claim_hash:realMediaDigest(parent.token),lease_until:guard.leaseDeadline,created_at:new Date(),updated_at:new Date()};
+    await pool.query("INSERT INTO ebay_real_media_attempts SELECT (jsonb_populate_record(NULL::ebay_real_media_attempts,$1::jsonb)).*",[JSON.stringify(oldParent)]);
+    const [reservation]=await db.insert(schema.ebayImageVerifications).values({id:randomUUID(),ownerId:owner,uploadAttemptId:parent.id,actionHash:realMediaDigest(randomUUID()),
+      expectedSourceDigest:realMediaDigest("source"),expectedDerivativeDigest:realMediaDigest("derivative"),parentPreparingRevision:0,...IMAGE_VERIFICATION_POLICY,
+      reviewUntil:new Date(Date.now()+20_000).toISOString(),leaseUntil:new Date(Date.now()+20_000).toISOString(),createdAt:sql`clock_timestamp()`,updatedAt:sql`clock_timestamp()`,reviewDueAt:sql`clock_timestamp()`,dispositionDueAt:sql`clock_timestamp()`}).returning();
+    const reserved={id:reservation.id,ownerId:owner,actionHash:reservation.actionHash,parent,revision:reservation.revision,policy:IMAGE_VERIFICATION_POLICY};
     const snapshot=async()=> (await pool.query("SELECT row_to_json(v)::text AS value FROM ebay_image_verifications v WHERE id=$1",[reserved.id])).rows[0].value;
     const before=await snapshot();
     const priorJournal=(await pool.query("SELECT hash,created_at FROM drizzle.__drizzle_migrations ORDER BY created_at")).rows;
     expect(priorJournal).toHaveLength(14);
     await migrate(db,{migrationsFolder:"drizzle"});
     const after=(await pool.query("SELECT hash,created_at FROM drizzle.__drizzle_migrations ORDER BY created_at")).rows;
-    expect(after.slice(0,14)).toEqual(priorJournal); expect(after).toHaveLength(15);
+    expect(after.slice(0,14)).toEqual(priorJournal); expect(after).toHaveLength(16);
     const committed=readMigrationFiles({migrationsFolder:"drizzle"});
     expect(after.map(x=>({hash:x.hash,when:Number(x.created_at)}))).toEqual(committed.map(x=>({hash:x.hash,when:x.folderMillis})));
     expect(await snapshot()).toBe(before);

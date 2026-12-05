@@ -102,7 +102,7 @@ it("records Day30/Day90 obligations and bounded deadlines using full database pr
 it.each(["already-fenced", "closed-parent", "normal-parent"])("refuses retrospective or wrong-operation enrollment: %s", async kind => {
   if (kind === "already-fenced") parent = await media.fence(parent, content, guard);
   if (kind === "closed-parent") await media.notSent(parent);
-  if (kind === "normal-parent") { await media.notSent(parent); const b = guard.binding; parent = await media.claim({ ownerId: owner, listingId: parent.listingId, imageId: parent.imageId, listingVersion: b.listingVersion, configHash: config, recipe: content.recipe, sessionHash: parent.sessionHash, actionHash: realMediaDigest(randomUUID()) }); }
+  if (kind === "normal-parent") { await media.notSent(parent); const b = guard.binding; parent = await media.claim({ ownerId: owner, listingId: parent.listingId, imageId: parent.imageId, listingVersion: b.listingVersion, configHash: config, recipe: content.recipe, sessionHash: parent.sessionHash, actionHash: realMediaDigest(randomUUID()) }, { ...guard, authorizationUntil: new Date(Date.now()+30_000).toISOString() }); }
   await expect(reserve()).rejects.toThrow(message);
   expect(await db.select().from(v).where(eq(v.ownerId, owner))).toEqual([]);
 });

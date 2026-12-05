@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, gt, isNull, isNotNull, sql } from "drizzle-orm";
+import { and, eq, isNull, isNotNull, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { z } from "zod";
 import { hasProposedMediaScopes, validPhotoPreparationScopes } from "../../application/ebayMediaGrant";
@@ -21,13 +21,21 @@ const claimSchema = z.strictObject({ id: mediaId, ownerId: ownerIdSchema, listin
   revision: z.number().int().nonnegative(), sessionHash: mediaHash, actionHash: mediaHash });
 
 // Global lock order: owned listing, connection, image, live session, attempt, association.
-async function context(tx: Transaction, owner: string, listingId: string, imageId: string, now: Date) {
+async function databaseTime(tx: Transaction): Promise<Date> {
+  const result = await tx.execute(sql`SELECT clock_timestamp() AS at_time`);
+  const value = result.rows[0]?.at_time;
+  const now = value instanceof Date ? value : new Date(String(value));
+  if (!Number.isFinite(now.getTime())) throw new RealMediaError("unavailable");
+  return now;
+}
+async function context(tx: Transaction, owner: string, listingId: string, imageId: string) {
   const [listing] = await tx.select().from(schema.listings).where(and(eq(schema.listings.id, listingId), eq(schema.listings.ownerId, owner))).for("update");
   const [connection] = await tx.select().from(schema.ebayConnections).where(eq(schema.ebayConnections.ownerId, owner)).for("update");
   const [image] = listing ? await tx.select({ id: schema.listingImages.id, order: schema.listingImages.order,
     kind: schema.listingImages.storageProvider, type: schema.listingImages.contentType,
     sourceVersion: sql<string>`public.real_media_source_version(${schema.listingImages.id})` })
     .from(schema.listingImages).where(and(eq(schema.listingImages.id, imageId), eq(schema.listingImages.listingId, listingId))).for("update") : [];
+  const now = await databaseTime(tx);
   if (!listing || !connection || !image || image.kind !== "vercel-blob" || !["image/jpeg", "image/png"].includes(image.type ?? "") ||
     connection.environment !== "sandbox" || connection.status !== "connected" || !mediaHash.safeParse(connection.sellerId).success ||
     !connection.access || !connection.refresh || !connection.connectedAt || !connection.refreshExpiresAt ||
@@ -48,11 +56,19 @@ function reviewMatches(current: Awaited<ReturnType<typeof context>>, guard: Real
   return matches(current, guard.binding) && current!.mediaGrant && guard.binding.mediaGrant &&
     current!.accessExpiresAt === guard.binding.accessExpiresAt && Date.parse(current!.accessExpiresAt ?? "") > now.getTime();
 }
-async function liveSession(tx: Transaction, claim: Pick<RealMediaClaim, "ownerId" | "sessionHash">, guard: RealMediaReviewGuard, clock: () => Date) {
+async function liveSession(tx: Transaction, claim: Pick<RealMediaClaim, "ownerId" | "sessionHash">, guard: RealMediaReviewGuard) {
   if (!mediaId.safeParse(guard.sessionId).success || mediaSessionHash(claim.ownerId, guard.sessionId) !== claim.sessionHash) return false;
   const [session] = await tx.select({ expiresAt: schema.sessions.expiresAt }).from(schema.sessions).where(and(eq(schema.sessions.id, guard.sessionId),
-    eq(schema.sessions.userId, claim.ownerId), gt(schema.sessions.expiresAt, clock()))).for("share");
-  return !!session && session.expiresAt.getTime() > clock().getTime();
+    eq(schema.sessions.userId, claim.ownerId))).for("share");
+  return !!session && session.expiresAt.getTime() > (await databaseTime(tx)).getTime();
+}
+function requireNormalGuard(guard: RealMediaReviewGuard | undefined): asserts guard is RealMediaReviewGuard & { authorizationUntil: string } {
+  if (!guard || !z.iso.datetime().safeParse(guard.authorizationUntil).success) throw new RealMediaError("stale");
+}
+type NormalStage = "claim" | "intent" | "send" | "acknowledge" | "status";
+async function normalAuthorized(tx: Transaction, row: Attempt, stage: NormalStage) {
+  const result = await tx.execute(sql`SELECT public.normal_media_authorize(${row.id},${row.ownerId},${row.claimHash},${row.revision},${stage}) IS NOT NULL AS allowed`);
+  return result.rows[0]?.allowed === true;
 }
 function ownsClaim(row: Attempt | undefined, claim: RealMediaClaim) {
   return row && row.ownerId === claim.ownerId && row.listingId === claim.listingId && row.imageId === claim.imageId &&
@@ -72,7 +88,7 @@ export class DrizzleEbayRealMediaRepository implements RealMediaRepository {
     return this.protect(async () => {
       ownerIdSchema.parse(owner); mediaId.parse(listingId); mediaId.parse(imageId);
       return this.db.transaction(async tx => {
-        const current = await context(tx, owner, listingId, imageId, this.clock());
+        const current = await context(tx, owner, listingId, imageId);
         if (!current) throw new RealMediaError("stale");
         const { sourceType, ...snapshot } = current; void sourceType; return snapshot;
       });
@@ -80,12 +96,13 @@ export class DrizzleEbayRealMediaRepository implements RealMediaRepository {
   }
   async claim(input: RealMediaContext, guard?: RealMediaReviewGuard): Promise<RealMediaClaim> {
     return this.protect(async () => {
-      const value = realMediaContextSchema.parse(input), now = this.clock(), token = randomUUID();
+      const value = realMediaContextSchema.parse(input), token = randomUUID();
+      if (value.operation === "normal") requireNormalGuard(guard);
       if (value.operation === "capture-only" && (!guard || !z.iso.datetime().safeParse(guard.leaseDeadline).success)) throw new RealMediaError("stale");
       return this.db.transaction(async tx => {
-        const current = await context(tx, value.ownerId, value.listingId, value.imageId, now);
+        const current = await context(tx, value.ownerId, value.listingId, value.imageId);
         if (!current || current.listingVersion !== value.listingVersion || current.configHash !== value.configHash) throw new RealMediaError("stale");
-        if (guard && (!reviewMatches(current, guard, this.clock()) || !await liveSession(tx, value, guard, this.clock))) throw new RealMediaError("stale");
+        if (!guard || !reviewMatches(current, guard, await databaseTime(tx)) || !await liveSession(tx, value, guard)) throw new RealMediaError("stale");
         const [fenced] = await tx.select({ id: attempts.id }).from(attempts).where(and(eq(attempts.ownerId, value.ownerId),
           eq(attempts.listingId, value.listingId), eq(attempts.imageId, value.imageId), isNotNull(attempts.postIntentAt))).limit(1);
         if (fenced) throw new RealMediaError("blocked");
@@ -93,6 +110,7 @@ export class DrizzleEbayRealMediaRepository implements RealMediaRepository {
         if (consumed) throw new RealMediaError("blocked");
         const [previous] = await tx.select().from(attempts).where(and(eq(attempts.ownerId, value.ownerId),
           eq(attempts.listingId, value.listingId), eq(attempts.imageId, value.imageId), eq(attempts.state, "preparing"))).for("update");
+        const now = await databaseTime(tx);
         if (previous) {
           if (previous.postIntentAt || !previous.leaseUntil || Date.parse(previous.leaseUntil) > now.getTime()) throw new RealMediaError("blocked");
           // Retire the expired lease without releasing its consumed action binding.
@@ -105,21 +123,28 @@ export class DrizzleEbayRealMediaRepository implements RealMediaRepository {
         const values = { ...value, listingVersion: current.listingVersion, connectionId: current.connectionId, connectionVersion: current.connectionVersion,
           configHash: current.configHash, grantHash: current.grantHash, sellerKey: current.sellerKey, sourceVersion: current.sourceVersion, imageOrder: current.imageOrder,
           id: randomUUID(), environment: "sandbox", state: "preparing",
+          authorizationUntil: value.operation === "normal" ? guard.authorizationUntil : null,
           revision: 0, claimHash: realMediaDigest(token),
-          leaseUntil: new Date(Math.min(now.getTime() + REAL_MEDIA_LEASE_MS, value.operation === "capture-only" ? Date.parse(guard!.leaseDeadline!) : Infinity)).toISOString(), updatedAt: now.toISOString() };
+          leaseUntil: new Date(Math.min(now.getTime() + REAL_MEDIA_LEASE_MS, Date.parse(value.operation === "capture-only" ? guard.leaseDeadline! : guard.authorizationUntil!))).toISOString(), updatedAt: now.toISOString() };
         const [row] = await tx.insert(attempts).values({ ...values, createdAt: now.toISOString() }).returning();
         await tx.update(schema.listingImages).set({ providerRetainUntil: sql`greatest(${schema.listingImages.providerRetainUntil}, ${new Date(now.getTime() + PRIVATE_IMAGE_REVIEW_MS + CLEANUP_GRACE_MS).toISOString()}::timestamptz)` }).where(eq(schema.listingImages.id, value.imageId));
+        if (row.operation === "normal" && !await normalAuthorized(tx, row, "claim")) throw new RealMediaError("stale");
         return { id: row.id, ownerId: row.ownerId, listingId: row.listingId, imageId: row.imageId, token, revision: row.revision, sessionHash: row.sessionHash, actionHash: row.actionHash };
       });
     });
   }
   async fence(input: RealMediaClaim, content: RealMediaContent, guard?: RealMediaReviewGuard): Promise<RealMediaClaim> {
     return this.protect(async () => {
-      const claim = claimSchema.parse(input), data = realMediaContentSchema.parse(content), now = this.clock();
+      const claim = claimSchema.parse(input), data = realMediaContentSchema.parse(content);
       return this.db.transaction(async tx => {
-        const current = await context(tx, claim.ownerId, claim.listingId, claim.imageId, now);
-        if (guard && (!reviewMatches(current, guard, this.clock()) || !await liveSession(tx, claim, guard, this.clock))) throw new RealMediaError("stale");
+        const current = await context(tx, claim.ownerId, claim.listingId, claim.imageId);
+        if (!guard || !reviewMatches(current, guard, await databaseTime(tx)) || !await liveSession(tx, claim, guard)) throw new RealMediaError("stale");
         const [row] = await tx.select().from(attempts).where(and(eq(attempts.id, claim.id), eq(attempts.ownerId, claim.ownerId))).for("update");
+        const now = await databaseTime(tx);
+        if (row?.operation === "normal") {
+          requireNormalGuard(guard);
+          if (!await normalAuthorized(tx, row, "claim")) throw new RealMediaError("stale");
+        }
         if (!ownsClaim(row, claim) || !matches(current, row) || current?.sourceType !== data.contentType || row.revision !== claim.revision || row.recipe !== data.recipe ||
           row.state !== "preparing" || row.postIntentAt || !row.leaseUntil || Date.parse(row.leaseUntil) <= now.getTime()) throw new RealMediaError("stale");
         const [changed] = await tx.update(attempts).set({ sourceDigest: data.sourceDigest, derivativeDigest: data.derivativeDigest, contentType: data.contentType,
@@ -132,13 +157,18 @@ export class DrizzleEbayRealMediaRepository implements RealMediaRepository {
   }
   async beforeSend(input: RealMediaClaim, guard: RealMediaReviewGuard): Promise<void> {
     return this.protect(async () => {
-      const claim = claimSchema.parse(input), now = this.clock();
+      const claim = claimSchema.parse(input);
       await this.db.transaction(async tx => {
-        const current = await context(tx, claim.ownerId, claim.listingId, claim.imageId, now);
-        if (!reviewMatches(current, guard, this.clock()) || !await liveSession(tx, claim, guard, this.clock)) throw new RealMediaError("stale");
+        const current = await context(tx, claim.ownerId, claim.listingId, claim.imageId);
+        if (!guard || !reviewMatches(current, guard, await databaseTime(tx)) || !await liveSession(tx, claim, guard)) throw new RealMediaError("stale");
         const [row] = await tx.select().from(attempts).where(and(eq(attempts.id, claim.id), eq(attempts.ownerId, claim.ownerId))).for("update");
+        const now = await databaseTime(tx);
         if (!ownsClaim(row, claim) || !matches(current, row) || row.revision !== claim.revision || row.state !== "unknown" ||
           !row.postIntentAt || !row.leaseUntil || Date.parse(row.leaseUntil) <= now.getTime()) throw new RealMediaError("stale");
+        if (row.operation === "normal") {
+          requireNormalGuard(guard);
+          if (!await normalAuthorized(tx, row, "send")) throw new RealMediaError("stale");
+        }
       });
     });
   }
@@ -154,25 +184,32 @@ export class DrizzleEbayRealMediaRepository implements RealMediaRepository {
   }
   async acknowledge(input: RealMediaClaim, proof: unknown, options?: { guard: RealMediaReviewGuard; responseOnly: boolean }): Promise<RealMediaSummary> {
     return this.protect(async () => {
-      const claim = claimSchema.parse(input), now = this.clock();
+      const claim = claimSchema.parse(input);
       return this.db.transaction(async tx => {
-        const current = await context(tx, claim.ownerId, claim.listingId, claim.imageId, now);
-        const associationAllowed = !options || !options.responseOnly && reviewMatches(current, options.guard, this.clock()) && await liveSession(tx, claim, options.guard, this.clock);
+        const current = await context(tx, claim.ownerId, claim.listingId, claim.imageId);
+        const guard = options?.guard;
+        const reviewed = !!guard && reviewMatches(current, guard, await databaseTime(tx)) && await liveSession(tx, claim, guard);
         const [row] = await tx.select().from(attempts).where(and(eq(attempts.id, claim.id), eq(attempts.ownerId, claim.ownerId))).for("update");
         if (!ownsClaim(row, claim) || !row.postIntentAt || claim.revision < 1 || claim.revision > row.revision) throw new RealMediaError("stale");
+        // Lock the current projection before evidence, in the global order.
+        const [existing] = await tx.select().from(associations).where(eq(associations.imageId, row.imageId)).for("update");
         const database = await tx.execute(sql`SELECT current_database() AS name`);
         const evidence = admittedMediaReceipt(proof, String(database.rows[0]?.name), claim.ownerId, claim.id);
-        const previous = await tx.select().from(receipts).where(eq(receipts.attemptId, row.id));
+        const previous = await tx.select().from(receipts).where(eq(receipts.attemptId, row.id)).for("share");
         if (!previous.some(r => r.fingerprint === evidence.fingerprint)) {
-          const [receipt] = await tx.insert(receipts).values({ id: randomUUID(), attemptId: row.id, ...evidence, createdAt: now.toISOString() }).returning();
+          const [receipt] = await tx.insert(receipts).values({ id: randomUUID(), attemptId: row.id, ...evidence, createdAt: sql`clock_timestamp()` }).returning();
           previous.push(receipt);
         }
+        const now = await databaseTime(tx);
         const conflict = contradictory(previous);
         const complete = previous.find(r => r.level === "complete" && r.expiresAt && Date.parse(r.expiresAt) > now.getTime() + 60000);
-        const [existing] = await tx.select().from(associations).where(eq(associations.imageId, row.imageId)).for("update");
+        const associationAllowed = options?.responseOnly === false && reviewed && !!guard &&
+          z.iso.datetime().safeParse(guard.authorizationUntil).success && await normalAuthorized(tx, row, "acknowledge");
         const fresh = associationAllowed && matches(current, row) && row.operation === "normal" && (!existing || existing.attemptId === row.id);
         const state: RealMediaState = conflict ? "unknown" : complete ? fresh ? "confirmed" : "residual" : row.state === "confirmed" || row.state === "residual" ? "residual" : "unknown";
-        const reason = conflict ? "conflict" : complete ? fresh ? "response" : "changed" : previous.some(r => r.expiresAt && Date.parse(r.expiresAt) <= now.getTime() + 60000) ? "expired" : "response";
+        const retired = row.reason && ["changed", "expired", "conflict"].includes(row.reason) ? row.reason : null;
+        const reason = conflict ? "conflict" : retired ?? (complete ? fresh ? "response" : "changed" :
+          previous.some(r => r.expiresAt && Date.parse(r.expiresAt) <= now.getTime() + 60000) ? "expired" : !associationAllowed ? "changed" : "response");
         await tx.update(attempts).set({ state, reason, leaseUntil: null, revision: row.revision + 1, updatedAt: now.toISOString() }).where(eq(attempts.id, row.id));
         if (state === "confirmed" && complete) {
           await tx.insert(associations).values({ imageId: row.imageId, ownerId: row.ownerId, listingId: row.listingId, connectionId: row.connectionId,
@@ -184,14 +221,19 @@ export class DrizzleEbayRealMediaRepository implements RealMediaRepository {
   }
   async status(owner: string, id: string): Promise<RealMediaSummary> {
     return this.protect(async () => {
-      ownerIdSchema.parse(owner); mediaId.parse(id); const now = this.clock();
+      ownerIdSchema.parse(owner); mediaId.parse(id);
       return this.db.transaction(async tx => {
         const [initial] = await tx.select().from(attempts).where(and(eq(attempts.id, id), eq(attempts.ownerId, owner)));
         if (!initial) throw new RealMediaError("stale");
-        const current = await context(tx, owner, initial.listingId, initial.imageId, now);
+        const current = await context(tx, owner, initial.listingId, initial.imageId);
+        await tx.select({ id: schema.sessions.id }).from(schema.sessions).where(and(eq(schema.sessions.userId, owner),
+          sql`public.capture_session_hash(${owner},${schema.sessions.id})=${initial.sessionHash}`)).for("share");
         const [row] = await tx.select().from(attempts).where(and(eq(attempts.id, id), eq(attempts.ownerId, owner))).for("update");
-        const [association] = await tx.select({ expiresAt: receipts.expiresAt }).from(associations).innerJoin(receipts, eq(receipts.id, associations.receiptId)).where(eq(associations.attemptId, row.id));
-        const associated = row.state === "confirmed" && !!matches(current, row) && !!association?.expiresAt && Date.parse(association.expiresAt) > now.getTime() + 60000;
+        const [association] = await tx.select().from(associations).where(eq(associations.attemptId, row.id)).for("update");
+        const [receipt] = association ? await tx.select().from(receipts).where(eq(receipts.id, association.receiptId)).for("share") : [];
+        const now = await databaseTime(tx);
+        const associated = row.state === "confirmed" && !!matches(current, row) && !!receipt?.expiresAt &&
+          Date.parse(receipt.expiresAt) > now.getTime() + 60000 && await normalAuthorized(tx, row, "status");
         if (row.state === "confirmed" && !associated) {
           await tx.delete(associations).where(eq(associations.attemptId, row.id));
           await tx.update(attempts).set({ state: "residual", reason: "changed", revision: row.revision + 1, updatedAt: now.toISOString() }).where(eq(attempts.id, row.id));

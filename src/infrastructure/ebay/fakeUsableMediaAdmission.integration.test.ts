@@ -69,7 +69,7 @@ beforeEach(async()=>{
  await db.insert(schema.listingImages).values({id:image,listingId:listing,storageProvider:"vercel-blob",pathname:"synthetic-owned/"+image,originalFilename:"generated.png",contentType:"image/png",byteSize:generated.bytes.length,order:0,uploadedAt:new Date().toISOString()});
  await db.insert(schema.ebayConnections).values({ownerId:owner,id:randomUUID(),version:randomUUID(),configHash:config,status:"connected",sellerId:realMediaDigest(owner),sellerLabel:"Synthetic",scopes:[...EBAY_DISCOVERY_SCOPES],
   access:{ciphertext:"synthetic",iv:"synthetic",tag:"synthetic",keyVersion:1},refresh:{ciphertext:"synthetic",iv:"synthetic",tag:"synthetic",keyVersion:1},connectedAt:sql`clock_timestamp()`,accessExpiresAt:sql`clock_timestamp()+interval '1 hour'`,refreshExpiresAt:sql`clock_timestamp()+interval '1 day'`});
- const binding=await media.snapshot(owner,listing,image);review={binding,sessionId};
+ const binding=await media.snapshot(owner,listing,image);review={binding,sessionId,authorizationUntil:new Date(Date.now()+30_000).toISOString()};
  claim=await media.claim({ownerId:owner,listingId:listing,imageId:image,listingVersion:binding.listingVersion,configHash:config,recipe:PHOTO_RECIPE,sessionHash:mediaSessionHash(owner,sessionId),actionHash:realMediaDigest(randomUUID())},review);
  claim=await media.fence(claim,{sourceDigest:generated.sourceDigest,derivativeDigest:realMediaDigest(generated.bytes),recipe:PHOTO_RECIPE,contentType:"image/png",size:generated.bytes.length,width:500,height:600},review);
  deps={session,snapshot,observation:vi.fn(async()=>fixture.observation)};
