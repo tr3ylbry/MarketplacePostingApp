@@ -1,5 +1,7 @@
 # Fake-only usable-media admission assessment
 
+The separately approved [ordinary RGB profile](ordinary-photo-acceptance.md#implemented-synthetic-slice) reuses this synthetic proof boundary with a fixed primary field, a different recipe and consumer, and the original normal authorization deadline. Its correlation claim leaves provider resource identity unresolved. The original generated assessment below is still available for tests. Neither profile writes a receipt or grants live use.
+
 This implements only the approved UM1–UM8 fake-assessment scope from the [reviewed admission design](ebay-usable-media-admission-design.md). It has no runtime call site, route, UI, provider client, downloader, migration, database write, encryption or durable URL store. A positive assessment is **`eligible-for-fake-association`**, with `simulation:true`, `realAdmission:false`, `associated:false`, `canStage:false` and `canDelete:false`. It does not create a receipt or association, including a new synthetic contract in SQL.
 
 The completed real M3 maximum-field test remains a one-generated-fixture result. Its four request slots are exhausted; no historical diagnostic, parent, URL or content is promoted by this implementation. Normal EPS transport, real admission and Inventory writes remain disabled. Stage 9B stays In Progress, estimated 80/100; the overall project estimate remains 72/100.
@@ -16,7 +18,7 @@ The producer copies and subsequently clears its owned buffers without mutating f
 
 `assess(proof)` consumes that exact reference before any asynchronous read. Copied, serialized, forged, reused and other-factory proofs refuse. The fixed fake consumer and identity policy are distinct from any real Inventory/resource contract. Current authorization comes from the trusted session/snapshot adapters, never assessment arguments. Session validation occurs again after the potentially blocking snapshot; current clocks and all captured deadlines/bindings are checked after the reads. Cross-owner/session, changed action/attempt/revision/content/profile/consumer and stale context cannot gain eligibility.
 
-These are **assessment checks**, not a new transactional SQL admission guard. The documented legacy normal-operation session/timing/unfenced-history gaps remain. No real producer proof, general-photo validation or Inventory field eligibility has been implemented or certified.
+These are **assessment checks**, not a transactional SQL admission guard. [RA6](ebay-normal-media-sql-hardening.md) separately closed the documented normal-operation session, timing and consumed-history gaps in the synthetic paths. No real producer, general-photo acceptance or Inventory field eligibility is established by these tests.
 
 ## Immutable facts and a detachable eligibility view
 
