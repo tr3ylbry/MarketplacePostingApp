@@ -20,7 +20,7 @@ import { createPhotoDerivativeService } from "../../application/photoDerivativeS
 import { acquirePhotoCapacity, releasePhotoCapacity } from "../../application/photoCapacity";
 import { EBAY_DISCOVERY_SCOPES } from "../../application/ebayConnection";
 import { realMediaDigest, type RealMediaClaim, type RealMediaReviewGuard } from "../../application/ebayRealMedia";
-import { IMAGE_VERIFICATION_POLICY, MAXIMUM_IMAGE_VERIFICATION_POLICY, type VerificationReference, type VerificationEnvelope } from "../../application/ebayImageVerificationPersistence";
+import { IMAGE_VERIFICATION_POLICY, MAXIMUM_IMAGE_VERIFICATION_POLICY, VerificationPersistenceError, type VerificationReference, type VerificationEnvelope } from "../../application/ebayImageVerificationPersistence";
 import { generateVerificationFixture as generateCaptureFixture } from "../storage/verificationFixture";
 import { photoTransformer, PHOTO_RECIPE } from "../storage/photoDerivative/transformPhoto";
 import { DrizzleEbayImageVerificationRepository } from "../repositories/drizzleEbayImageVerificationRepository";
@@ -592,26 +592,31 @@ if (policy === IMAGE_VERIFICATION_POLICY) describe("test-only exact RGB primary 
   it.each(["pre-POST", "pre-GET", "post-comparison"])("rechecks current time past a demonstrated SQL wait %s", async stage => {
     const dispose = returnPng(), checks = verification.checkIntentContext.bind(verification), windows = verification.window.bind(verification);
     const { rows: [expiry] } = await isolated.pool.query("UPDATE sessions SET expires_at=clock_timestamp()+interval '3 seconds' WHERE id=$1 RETURNING expires_at", [sessionId]);
-    let checksSeen = 0, waited = false;
-    async function crossDeadline<T>(invoke: () => Promise<T>): Promise<never> {
+    let checksSeen = 0, liveBeforeWait = false, waited = false;
+    let refusal: unknown;
+    async function crossDeadline<T>(invoke: () => Promise<T>): Promise<T> {
       const blocker = await isolated.pool.connect();
-      let outcome: Promise<{ allowed: boolean; value?: T }> | undefined;
+      let pending: Promise<[PromiseSettledResult<T>]> | undefined;
       try {
         await blocker.query("BEGIN");
         await blocker.query("SELECT id FROM listings WHERE id=$1 FOR UPDATE", [listingId]);
         const { rows: [proc] } = await blocker.query("SELECT pg_backend_pid() AS pid, clock_timestamp()<$1::timestamptz AS live", [expiry.expires_at]);
-        expect(proc.live).toBe(true);
-        outcome = invoke().then(value => ({ allowed: true, value }), () => ({ allowed: false }));
+        liveBeforeWait = proc.live;
+        if (!liveBeforeWait) throw Error("The test session expired before the lock wait.");
+        pending = Promise.allSettled([invoke()]);
         for (let n = 0; n < 100 && !waited; n++) {
           waited = (await isolated.pool.query("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND $1::int=ANY(pg_blocking_pids(pid))) AS yes", [proc.pid])).rows[0].yes;
           if (!waited) await new Promise(done => setTimeout(done, 5));
         }
-        expect(waited).toBe(true);
-        await isolated.pool.query("SELECT pg_sleep_until($1::timestamptz+interval '30 milliseconds')", [expiry.expires_at]);
-        await blocker.query("ROLLBACK");
-        expect((await outcome).allowed).toBe(false);
-        throw Error("SQL check refused after synthetic session expiry.");
-      } finally { await blocker.query("ROLLBACK"); blocker.release(); await outcome; }
+        if (waited) await isolated.pool.query("SELECT pg_sleep_until($1::timestamptz+interval '30 milliseconds')", [expiry.expires_at]);
+      } finally {
+        try { await blocker.query("ROLLBACK"); }
+        finally { blocker.release(); await pending; }
+      }
+      const [outcome] = await pending;
+      if (outcome.status === "fulfilled") return outcome.value;
+      refusal = outcome.reason;
+      throw refusal;
     }
     vi.spyOn(verification, "window").mockImplementation((...args) =>
       stage === "pre-POST" && args[2] === "prepared" ? crossDeadline(() => windows(...args)) : windows(...args));
@@ -622,7 +627,10 @@ if (policy === IMAGE_VERIFICATION_POLICY) describe("test-only exact RGB primary 
     });
     try {
       const result = await completePrimary();
+      expect(liveBeforeWait).toBe(true);
       expect(waited).toBe(true);
+      // The workflow catches repository errors, so assert the actual refusal here.
+      expect(refusal).toBeInstanceOf(VerificationPersistenceError);
       expect(result.visual?.verdict).not.toBe("match");
       expect(wire.posts).toHaveLength(stage === "pre-POST" ? 0 : 1);
       expect(wire.image.requests).toHaveLength(stage === "post-comparison" ? 1 : 0);
