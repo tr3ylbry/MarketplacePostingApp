@@ -9,14 +9,18 @@ import { mediaHash, mediaId, mediaSessionHash, realMediaDigest } from "../../app
 import { acquirePhotoCapacity, releasePhotoCapacity } from "../../application/photoCapacity";
 import { CAPTURE_BODY_BYTES, CAPTURE_HEADER_BYTES, inspectCapture, parseCaptureJson } from "../../application/ebayCaptureReport";
 import { IMAGE_COMPARISON } from "../../application/imageComparison";
+import { FAKE_MEDIA_OPERATION_MS } from "../../application/ebayMediaWorkflow";
 import { IMAGE_COMPARISON_RECIPE } from "../storage/diagnosticImageDecode";
 import { PHOTO_RECIPE } from "../storage/photoDerivative/transformPhoto";
 import { discardImageReference, prepareImageReference, startImageComparison } from "../storage/diagnosticImageComparison";
+import { compareOrdinaryRgb, ORDINARY_RGB_RECIPE } from "../storage/ordinaryRgbComparison";
 import { disposableMediaDatabaseName, parseSyntheticMediaReceipt } from "./realMediaEvidence";
 import { IMAGE_DOWNLOAD_POLICY_CUTOFF } from "./imageDownloadPolicy";
 
 export const FAKE_ADMISSION_CONSUMER = "fake-usable-media-v1";
 export const FAKE_ADMISSION_IDENTITY = "synthetic-independent-resource-v1";
+export const FAKE_ORDINARY_ADMISSION_CONSUMER = "fake-inventory-item-product-images-v1";
+export const FAKE_ORDINARY_ADMISSION_IDENTITY = "synthetic-upload-correlation-v1";
 export const FAKE_ADMISSION_FACT_BYTES = 2048, FAKE_ADMISSION_FACTS = 4;
 const date = z.iso.datetime();
 const snapshotSchema = z.strictObject({
@@ -32,6 +36,10 @@ const snapshotSchema = z.strictObject({
   disposition: z.enum(["current", "detached", "conflict", "uncertain"]),
 });
 export type FakeAdmissionSnapshot = z.infer<typeof snapshotSchema>;
+const ordinarySnapshotSchema = snapshotSchema.extend({
+  authorizationUntil: date, derivativeMime: z.enum(["image/png", "image/jpeg"]),
+});
+export type FakeOrdinaryAdmissionSnapshot = z.infer<typeof ordinarySnapshotSchema>;
 const sessionSchema = z.strictObject({ ownerId: ownerIdSchema, id: mediaId, expiresAt: date });
 const bytes = (limit: number) => z.custom<Uint8Array>(v => v instanceof Uint8Array).refine(v => v.byteLength > 0 && v.byteLength <= limit);
 const observationSchema = z.strictObject({
@@ -49,6 +57,9 @@ export interface FakeAdmissionDependencies {
   observation(signal: AbortSignal): Promise<FakeAdmissionObservation>;
   clock?: () => number;
   monotonic?: () => number;
+}
+export interface FakeOrdinaryAdmissionDependencies extends FakeAdmissionDependencies {
+  snapshot(ownerId: string): Promise<FakeOrdinaryAdmissionSnapshot>;
 }
 type Reason = "disabled" | "invalid-proof" | "replayed" | "context" | "consumer" | "identity" | "provenance" | "target"
   | "image-validation" | "expired" | "cancelled" | "unavailable" | "conflict" | "overflow" | "invalid-fact";
@@ -90,11 +101,27 @@ function syntheticTarget(value: unknown): string {
   return value; // Exact raw bytes; no query interpretation, sorting or rewrite.
 }
 
+type AssessmentDatabase = Pick<NodePgDatabase<typeof schema>, "execute">;
 /** Test-only assessment; never writes a receipt, association or any database row.
  * The actual database identity is inspected, not accepted as an environment flag.
  * Each instance owns one producer invocation and private proof registries. */
-export async function createFakeUsableMediaAssessment(db: Pick<NodePgDatabase<typeof schema>, "execute">,
+export function createFakeUsableMediaAssessment(db: AssessmentDatabase,
   deps: FakeAdmissionDependencies, targetField: FakeAdmissionSnapshot["targetField"]) {
+  return assessment(db, deps, targetField, "generated");
+}
+
+// No arbitrary field/profile selector. The ordinary synthetic assessment
+// models only the primary-image preparation consumer and upload correlation.
+export function createFakeOrdinaryMediaAssessment(db: AssessmentDatabase, deps: FakeOrdinaryAdmissionDependencies) {
+  return assessment(db, deps, "imageUrl", "ordinary");
+}
+
+async function assessment(db: AssessmentDatabase, deps: FakeAdmissionDependencies,
+  targetField: FakeAdmissionSnapshot["targetField"], profile: "generated" | "ordinary") {
+  const ordinary = profile === "ordinary";
+  const recipe = ordinary ? ORDINARY_RGB_RECIPE : IMAGE_COMPARISON_RECIPE;
+  const consumer = ordinary ? FAKE_ORDINARY_ADMISSION_CONSUMER : FAKE_ADMISSION_CONSUMER;
+  const identityPolicy = ordinary ? FAKE_ORDINARY_ADMISSION_IDENTITY : FAKE_ADMISSION_IDENTITY;
   try {
     if (!enabled() || !["imageUrl", "maxDimensionImageUrl"].includes(targetField)) throw Error();
     const identity = await db.execute(sql`SELECT current_database() AS name`);
@@ -113,25 +140,30 @@ export async function createFakeUsableMediaAssessment(db: Pick<NodePgDatabase<ty
   }
   async function current(c?: Candidate, signal?: AbortSignal) {
     const actor=sessionSchema.parse(await deps.session());
-    const snapshot=snapshotSchema.parse(await deps.snapshot(actor.ownerId));
+    const input=await deps.snapshot(actor.ownerId);
+    const ordinarySnapshot=ordinary ? ordinarySnapshotSchema.parse(input) : null;
+    const snapshot=ordinarySnapshot ?? snapshotSchema.parse(input);
     const confirmed=sessionSchema.parse(await deps.session());
     // Sample after ALL asynchronous reads. This is an assessment, not a SQL
     // positive-transition guard or proof of cross-system atomicity.
-    const now=clock();
+    const now=clock(), intentAt=Date.parse(snapshot.postIntentAt);
     if (!enabled() || signal?.aborted || !Number.isSafeInteger(now) || JSON.stringify(actor)!==JSON.stringify(confirmed) || snapshot.ownerId!==actor.ownerId ||
       snapshot.sessionHash!==mediaSessionHash(actor.ownerId,actor.id) || snapshot.sessionExpiresAt!==actor.expiresAt ||
-      snapshot.operation!=="normal" || snapshot.disposition!=="current" || snapshot.targetField!==targetField || Date.parse(snapshot.postIntentAt)>now ||
-      snapshot.recipe!==PHOTO_RECIPE || snapshot.comparisonRecipe!==IMAGE_COMPARISON_RECIPE) throw Error("context");
-    if (snapshot.consumer!==FAKE_ADMISSION_CONSUMER) throw Error("consumer");
-    if (snapshot.identityPolicy!==FAKE_ADMISSION_IDENTITY) throw Error("identity");
-    const until=Math.min(...[snapshot.sessionExpiresAt,snapshot.accessExpiresAt,snapshot.refreshExpiresAt,snapshot.reviewUntil,snapshot.leaseUntil].map(Date.parse),IMAGE_DOWNLOAD_POLICY_CUTOFF);
-    if (until<=now) throw Error("expired");
+      snapshot.operation!=="normal" || snapshot.disposition!=="current" || snapshot.targetField!==targetField || !Number.isSafeInteger(intentAt) || intentAt>now ||
+      snapshot.recipe!==PHOTO_RECIPE || snapshot.comparisonRecipe!==recipe) throw Error("context");
+    if (snapshot.consumer!==consumer) throw Error("consumer");
+    if (snapshot.identityPolicy!==identityPolicy) throw Error("identity");
+    const originalUntil=ordinarySnapshot ? Date.parse(ordinarySnapshot.authorizationUntil) : Infinity;
+    if (ordinary && (!Number.isSafeInteger(originalUntil) || originalUntil<=intentAt || originalUntil>intentAt+FAKE_MEDIA_OPERATION_MS)) throw Error("context");
+    const until=Math.min(...[snapshot.sessionExpiresAt,snapshot.accessExpiresAt,snapshot.refreshExpiresAt,snapshot.reviewUntil,snapshot.leaseUntil].map(Date.parse),
+      originalUntil,IMAGE_DOWNLOAD_POLICY_CUTOFF);
+    if (!Number.isSafeInteger(until) || until<=now) throw Error("expired");
     const binding=JSON.stringify(snapshot);
     if (c) {
       if(c.binding!==binding)throw Error("context");
       const stopped=check(c,signal);if(stopped)throw Error(stopped);
     }
-    return {binding,until,now,derivativeDigest:snapshot.derivativeDigest};
+    return {binding,until,derivativeDigest:snapshot.derivativeDigest,derivativeMime:ordinarySnapshot?.derivativeMime};
   }
   const summary = (c: Candidate, extra: Reason[] = []): Readonly<FakeAdmissionSummary> => {
     const reasons=Object.freeze([...new Set([...c.reasons,...extra])]);
@@ -153,7 +185,7 @@ export async function createFakeUsableMediaAssessment(db: Pick<NodePgDatabase<ty
       try { initial=await current(undefined,signal); } catch { throw new FakeAdmissionError("unavailable"); }
       let wall:number,mono:number;
       try{wall=clock();mono=monotonic();}catch{throw new FakeAdmissionError("unavailable");}
-      const until=Math.min(initial.until,wall+30_000);
+      const until=Math.min(initial.until,wall+FAKE_MEDIA_OPERATION_MS);
       const c: Candidate={binding:initial.binding,facts:Object.freeze(blank()),reasons:[],until,monoUntil:mono+until-wall,lastWall:wall,lastMono:mono};
       const facts=blank(), controller=new AbortController();
       const combined=AbortSignal.any([controller.signal,...(signal?[signal]:[])]);
@@ -166,37 +198,50 @@ export async function createFakeUsableMediaAssessment(db: Pick<NodePgDatabase<ty
         capacity=acquirePhotoCapacity();
         const observation=observationSchema.parse(await deps.observation(combined));
         const stopped=check(c,combined);if(stopped)throw Error(stopped);
-        await current(c,combined);
+        // The fixture owns its inputs. Snapshot the exact observation before
+        // another blocking context read can let those buffers change.
         response=Buffer.from(observation.response.body);
+        source=Buffer.from(observation.reference);returned=Buffer.from(observation.image.bytes);
+        await current(c,combined);
         if(observation.response.rawHeaders.length%2)throw Error();
         const report=inspectCapture(observation.response.status,observation.response.rawHeaders,response);
         if(report.outcome!=="captured" || report.status!==201 || report.duplicateHeaders || report.topLevel!=="object" || report.expiration.syntax!=="utc")throw Error();
         const parsed=z.strictObject({imageUrl:z.unknown().optional(),maxDimensionImageUrl:z.unknown().optional(),expirationDate:z.unknown()}).parse(parseCaptureJson(response));
         facts.provenance="passed";
         phase="identity";
-        const location=observation.response.rawHeaders.findIndex((v,n)=>n%2===0&&v.toLowerCase()==="location");
-        // Use only its fixed resource grammar. Never feed image capabilities
-        // into the legacy parser's receipt fingerprint, even without a query.
-        const resource=parseSyntheticMediaReceipt({status:201,location:location<0?undefined:observation.response.rawHeaders[location+1]});
-        if(!resource.resourceId || !resource.location)throw Error();
-        facts.resourceIdentity="passed"; // Synthetic resource grammar only; never equated with visual ID.
+        if (!ordinary) {
+          const location=observation.response.rawHeaders.findIndex((v,n)=>n%2===0&&v.toLowerCase()==="location");
+          // Use only its fixed resource grammar. Never feed image capabilities
+          // into the legacy parser's receipt fingerprint, even without a query.
+          const resource=parseSyntheticMediaReceipt({status:201,location:location<0?undefined:observation.response.rawHeaders[location+1]});
+          if(!resource.resourceId || !resource.location)throw Error();
+          facts.resourceIdentity="passed";
+        } // Ordinary correlation does not resolve provider API resource identity.
         phase="target";
         const raw=syntheticTarget(parsed[targetField]);
         if(raw!==observation.image.target)throw Error();
         facts.urlEligibility="passed";
         const expires=Date.parse(report.expiration.normalized!);
-        c.until=Math.min(c.until,clock()+30_000,expires-60_000);
+        c.until=Math.min(c.until,expires-60_000);
         c.monoUntil=Math.min(c.monoUntil,monotonic()+c.until-clock());
         const deadline=check(c,combined);if(deadline)throw Error(deadline);
-        source=Buffer.from(observation.reference);returned=Buffer.from(observation.image.bytes);
-        if(realMediaDigest(source)!==initial.derivativeDigest)throw Error("context");
-        phase="image-validation";
-        const binding={operationId:randomUUID(),derivativeDigest:initial.derivativeDigest},window={wallUntil:c.until,monoUntil:c.monoUntil};
-        reference=await prepareImageReference(source,binding,window,combined,capacity);
-        await current(c,combined);
-        comparison=startImageComparison(reference,binding,returned,observation.image.mime,window,combined,capacity);
-        const visual=await comparison.result;await comparison.settled;
-        if(visual.verdict!=="match" || visual.settlement!=="settled" || [visual.decoding,visual.geometry,visual.orientation,visual.marker,visual.color,visual.similarity].some(v=>v!=="passed"))throw Error();
+        const window={wallUntil:c.until,monoUntil:c.monoUntil};
+        if (ordinary) {
+          if (!initial.derivativeMime) throw Error("context");
+          phase="image-validation";
+          const visual=await compareOrdinaryRgb({bytes:source,mime:initial.derivativeMime,digest:initial.derivativeDigest},
+            {bytes:returned,mime:observation.image.mime},window,combined,capacity);
+          if (visual.verdict!=="match" || visual.recipe!==recipe) throw Error();
+        } else {
+          if(realMediaDigest(source)!==initial.derivativeDigest)throw Error("context");
+          phase="image-validation";
+          const binding={operationId:randomUUID(),derivativeDigest:initial.derivativeDigest};
+          reference=await prepareImageReference(source,binding,window,combined,capacity);
+          await current(c,combined);
+          comparison=startImageComparison(reference,binding,returned,observation.image.mime,window,combined,capacity);
+          const visual=await comparison.result;await comparison.settled;
+          if(visual.verdict!=="match" || visual.settlement!=="settled" || [visual.decoding,visual.geometry,visual.orientation,visual.marker,visual.color,visual.similarity].some(v=>v!=="passed"))throw Error();
+        }
         facts.imageValidation="passed";
         await current(c,combined);const final=check(c,combined);if(final)throw Error(final);
       } catch(error) {

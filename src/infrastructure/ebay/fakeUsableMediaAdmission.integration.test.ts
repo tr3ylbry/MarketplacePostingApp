@@ -10,11 +10,13 @@ import { listingFixture } from "../../test/fixtures";
 import { generateVerificationFixture } from "../storage/verificationFixture";
 import { PHOTO_RECIPE } from "../storage/photoDerivative/transformPhoto";
 import { IMAGE_COMPARISON_RECIPE } from "../storage/diagnosticImageDecode";
+import { ORDINARY_RGB_RECIPE } from "../storage/ordinaryRgbComparison";
 import { DrizzleEbayRealMediaRepository } from "../repositories/drizzleEbayRealMediaRepository";
 import { DrizzleListingRepository } from "../repositories/drizzleListingRepository";
 import { mediaSessionHash, realMediaDigest, type RealMediaClaim, type RealMediaReviewGuard } from "../../application/ebayRealMedia";
 import { EBAY_DISCOVERY_SCOPES } from "../../application/ebayConnection";
-import { createFakeUsableMediaAssessment, FAKE_ADMISSION_CONSUMER, FAKE_ADMISSION_IDENTITY, type FakeAdmissionDependencies, type FakeAdmissionSnapshot } from "./fakeUsableMediaAdmission";
+import { createFakeOrdinaryMediaAssessment, createFakeUsableMediaAssessment, FAKE_ADMISSION_CONSUMER, FAKE_ADMISSION_IDENTITY,
+ FAKE_ORDINARY_ADMISSION_CONSUMER, FAKE_ORDINARY_ADMISSION_IDENTITY, type FakeAdmissionDependencies, type FakeAdmissionSnapshot } from "./fakeUsableMediaAdmission";
 import { syntheticMediaEvidence, admitRealMediaEvidence } from "./realMediaEvidence";
 import { mediaRuntime } from "./mediaRuntime";
 import { planEbayInventory } from "../../application/ebayInventoryPlanner";
@@ -89,6 +91,20 @@ it("new assessment proof cannot enter the existing synthetic receipt writer",asy
  const service=await createAssessment(),proof=await service.produce(),result=await service.assess(proof);
  await expect(media.acknowledge(claim,proof,{guard:review,responseOnly:false})).rejects.toMatchObject({code:"contract"});
  await expect(media.acknowledge(claim,result.evidence,{guard:review,responseOnly:false})).rejects.toMatchObject({code:"contract"});await unchanged();
+});
+it("binds ordinary synthetic assessment to the original SQL deadline and cannot write a receipt",async()=>{
+ const before=await parents(),original=before.find(row=>row.id===claim.id)?.authorizationUntil;
+ if(!original)throw Error("Synthetic authorization deadline missing.");
+ const primary=fakeUsableMediaFixture(Buffer.from(fixture.observation.reference),"imageUrl");
+ primary.observation.response.rawHeaders=["Content-Type","application/json"];
+ const service=await createFakeOrdinaryMediaAssessment(db,{...deps,observation:async()=>primary.observation,snapshot:async actor=>({
+  ...await snapshot(actor),authorizationUntil:new Date(original).toISOString(),derivativeMime:"image/png",targetField:"imageUrl",
+  consumer:FAKE_ORDINARY_ADMISSION_CONSUMER,identityPolicy:FAKE_ORDINARY_ADMISSION_IDENTITY,comparisonRecipe:ORDINARY_RGB_RECIPE,
+ })});
+ const proof=await service.produce(),result=await service.assess(proof);
+ expect(result.summary).toMatchObject({outcome:"eligible-for-fake-association",evidence:{imageValidation:"passed",resourceIdentity:"not-run"},associated:false,canStage:false,canDelete:false});
+ for(const value of [proof,result.evidence])await expect(media.acknowledge(claim,value,{guard:review,responseOnly:false})).rejects.toMatchObject({code:"contract"});
+ expect(await parents()).toEqual(before);await unchanged();
 });
 it("retains a legitimate legacy fixed-grammar receipt/association control with independent resource and visual IDs",async()=>{
  const proof=await syntheticMediaEvidence(db,owner,claim.id,{status:201,location:FAKE_LOCATION,body:{imageUrl:"https://eps-contract.invalid.test/photo/test_visual_"+"b".repeat(16)+".png",expirationDate:new Date(Date.now()+3600000).toISOString()}});
