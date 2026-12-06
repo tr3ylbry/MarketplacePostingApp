@@ -7,9 +7,12 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { betterAuth } from "better-auth";
 import { testUtils } from "better-auth/plugins";
 import { diagnosticImageWire, SYNTHETIC_PRIMARY, SYNTHETIC_MAXIMUM } from "../../test/diagnosticImageWire";
-import { imageWireResponse } from "../../test/imageDownloaderFixtures";
+import { dnsFixtureResponse, imageWireResponse } from "../../test/imageDownloaderFixtures";
 import { createPrimaryOnlyDiagnostic } from "../../test/ebay/primaryOnlyDiagnostic";
+import { createPrimaryFeasibilityOperator, type PrimaryFeasibilityPins } from "../../test/ebay/primaryFeasibilityOperator";
+import { PRIMARY_FEASIBILITY_MODE } from "../../test/ebay/primaryFeasibilityReport";
 import * as nativeComparison from "../storage/diagnosticImageDecode";
+import * as freshImage from "./freshImageCapture";
 import * as ordinaryComparison from "../storage/ordinaryRgbComparison";
 import { disposableVerificationDatabase } from "../../test/disposableVerificationDatabase";
 import { authOptions } from "../../auth/options";
@@ -450,7 +453,7 @@ if (policy === IMAGE_VERIFICATION_POLICY) describe("test-only exact RGB primary 
     await op.settled;
     return result;
   }
-  function returnPng(kind: "exact" | "rewrapped" | "changed" | "historical-sized" = "exact") {
+  function returnPng(kind: "exact" | "rewrapped" | "changed" | "historical-sized" | "malformed" = "exact") {
     const original = wire.response.before;
     let returned: Buffer | undefined;
     wire.response.before = async (req, body) => {
@@ -468,6 +471,8 @@ if (policy === IMAGE_VERIFICATION_POLICY) describe("test-only exact RGB primary 
         } finally { pixels.fill(0); }
       } else if (kind === "historical-sized") {
         returned = await sharp(submitted).resize(334, 400, { fit: "fill" }).png().toBuffer();
+      } else if (kind === "malformed") {
+        returned = Buffer.from("invalid synthetic PNG");
       } else {
         returned = Buffer.from(submitted);
       }
@@ -478,6 +483,265 @@ if (policy === IMAGE_VERIFICATION_POLICY) describe("test-only exact RGB primary 
     };
     return () => returned?.fill(0);
   }
+
+  async function offlineMode() {
+    const observed = { head: "a".repeat(40), tree: "b".repeat(40), lockfile: realMediaDigest("test lockfile"),
+      clean: true, sourceShadows: false };
+    const { mediaGrant, accessExpiresAt, ...binding } = await media.snapshot(owner, listingId, imageId);
+    expect(mediaGrant && accessExpiresAt !== null && binding.imageOrder === 0).toBe(true);
+    const photo = await photoTransformer.transform(source.bytes, "image/png", AbortSignal.timeout(5_000), performance.now() + 5_000);
+    const pins: PrimaryFeasibilityPins = {
+      mode: PRIMARY_FEASIBILITY_MODE, database: isolated.name, checkout: { head: observed.head, tree: observed.tree, lockfile: observed.lockfile },
+      binding: { ...binding, imageOrder: 0 }, sessionId, sourceDigest: source.sourceDigest, derivativeDigest: photo.derivativeDigest,
+      derivativeRecipe: PHOTO_RECIPE, comparisonRecipe: ordinaryComparison.ORDINARY_RGB_RECIPE,
+    };
+    photo.bytes.fill(0);
+    return { pins, observed, operator: createPrimaryFeasibilityOperator(db, deps, wire.primaryTransport, () => observed) };
+  }
+
+  describe("offline primary feasibility operator", () => {
+    it.each([
+      ["exact", "match", "matched", "confirmed"],
+      ["rewrapped", "match", "matched", "confirmed"],
+      ["changed", "not-accepted", "pixels", "confirmed"],
+      ["historical-sized", "not-accepted", "geometry", "not-confirmed"],
+      ["malformed", "not-accepted", "unsupported", "not-confirmed"],
+    ] as const)("separates safe %s comparison and request evidence", async (kind, feasibility, reason, fullRgbDecode) => {
+      const dispose = returnPng(kind);
+      try {
+        const { operator, pins } = await offlineMode();
+        const review = await operator.prepare(pins);
+        await expect(operator.confirm({ ...review })).rejects.toMatchObject({ code: "review" });
+        const running = operator.confirm(review);
+        await expect(operator.confirm(review)).rejects.toMatchObject({ code: "review" });
+        const report = await running;
+        expect(report).toMatchObject({ mode: PRIMARY_FEASIBILITY_MODE, target: "imageUrl", feasibility, state: "unknown",
+          associated: false, acknowledgement: "recorded", operationSettled: true,
+          requests: { ceiling: 2, postIntent: true, getIntent: true, postStatus: 201, boundedGetStatus: 200, accounting: "recorded" },
+          comparison: { reason, fullRgbDecode }, cleanup: "not-run" });
+        if (kind === "historical-sized") {
+          expect(report.comparison).toMatchObject({ dimensions: { width: 334, height: 400 }, dimensionEvidence: "encoded-header" });
+        }
+        expect(wire.posts).toHaveLength(1);
+        expect(wire.image.requests).toHaveLength(1);
+        expect(wire.image.requests[0].toString()).toContain("GET " + SYNTHETIC_PRIMARY.split(".com")[1] + " HTTP/1.1\r\n");
+        expect(wire.image.requests[0].toString()).not.toMatch(/authorization|cookie|referer|maximum/i);
+        expect(JSON.stringify(report)).not.toMatch(/opaque|image%41|pathname|ciphertext|sourceDigest|derivativeDigest/);
+        expect(JSON.stringify(await events())).not.toMatch(/ordinary-rgb|encodedDimensions|fullRgbDecode|pixels/);
+        if (kind === "exact") {
+          const restarted = await offlineMode();
+          const replay = await restarted.operator.confirm(await restarted.operator.prepare(restarted.pins));
+          expect(replay.feasibility).toBe("not-accepted");
+          expect(wire.posts).toHaveLength(1);
+          expect(wire.image.requests).toHaveLength(1);
+          expect(await parents()).toHaveLength(1);
+        }
+        await noAdmission();
+      } finally { dispose(); }
+    });
+
+    it.each([null, "https://not-a-fixture.invalid/image.png"])("does not spend GET on refused primary %s with a valid maximum", async imageUrl => {
+      wire.response.body = () => JSON.stringify({ imageUrl, maxDimensionImageUrl: SYNTHETIC_MAXIMUM, expirationDate: new Date(Date.now() + 3600_000).toISOString() });
+      const { operator, pins } = await offlineMode();
+      const result = await operator.confirm(await operator.prepare(pins));
+      expect(result).toMatchObject({ feasibility: "not-accepted", comparison: null, requests: {
+        postIntent: true, getIntent: false, postStatus: 201, boundedGetStatus: null, accounting: "recorded",
+      } });
+      expect(wire.posts).toHaveLength(1);
+      expect(wire.resolver.questions).toHaveLength(0);
+      expect(wire.image.requests).toHaveLength(0);
+      await noAdmission();
+    });
+
+    it.each([[0x8182, "dns"], [0x8183, "address"]] as const)("reports committed GET intent on pre-dispatch DNS response %i", async (flags, reason) => {
+      wire.response.dns = question => dnsFixtureResponse(question, [], flags);
+      const { operator, pins } = await offlineMode();
+      const result = await operator.confirm(await operator.prepare(pins));
+      expect(result).toMatchObject({ feasibility: "not-accepted", comparison: null, operationSettled: true,
+        transport: { outcome: "refused", reason, bytes: 0 },
+        requests: { postIntent: true, getIntent: true, postStatus: 201, boundedGetStatus: null, accounting: "recorded" } });
+      expect(wire.posts).toHaveLength(1);
+      expect(wire.resolver.questions).toHaveLength(2);
+      expect(wire.image.requests).toHaveLength(0);
+      expect((await reservations())[0].requestIntentAt).not.toBeNull();
+      await noAdmission();
+    });
+
+    it("counts a committed GET intent when its return value is lost, without DNS or GET", async () => {
+      const record = verification.recordRequestIntent.bind(verification);
+      vi.spyOn(verification, "recordRequestIntent").mockImplementationOnce(async (...args) => {
+        await record(...args);
+        throw Error("Synthetic lost acknowledgement.");
+      });
+      const { operator, pins } = await offlineMode();
+      const report = await operator.confirm(await operator.prepare(pins));
+      expect(report).toMatchObject({ feasibility: "not-accepted", comparison: null,
+        requests: { postIntent: true, getIntent: true, postStatus: 201, boundedGetStatus: null, accounting: "recorded" } });
+      expect(wire.posts).toHaveLength(1);
+      expect(wire.resolver.questions).toHaveLength(0);
+      expect(wire.image.requests).toHaveLength(0);
+      expect((await reservations())[0].requestIntentAt).not.toBeNull();
+      await noAdmission();
+    });
+
+    it.each(["mode", "database", "recipe", "head", "tree", "lockfile", "dirty", "shadow", "seller", "grant", "listing", "sourceVersion"] as const)(
+      "refuses a wrong %s pin without creating a parent", async kind => {
+        const { operator, pins, observed } = await offlineMode();
+        let input: unknown = pins;
+        switch (kind) {
+          case "mode": input = { ...pins, mode: "diagnostic-operator-v1" }; break;
+          case "database": pins.database = "marketplace_verification_" + "0".repeat(24) + "_test"; break;
+          case "recipe": pins.comparisonRecipe = nativeComparison.IMAGE_COMPARISON_RECIPE; break;
+          case "head": observed.head = "c".repeat(40); break;
+          case "tree": observed.tree = "c".repeat(40); break;
+          case "lockfile": observed.lockfile = realMediaDigest("different fixture lockfile"); break;
+          case "dirty": observed.clean = false; break;
+          case "shadow": observed.sourceShadows = true; break;
+          case "seller": pins.binding.sellerKey = realMediaDigest("different seller"); break;
+          case "grant": pins.binding.grantHash = realMediaDigest("different grant"); break;
+          case "listing": pins.binding.listingVersion = new Date(0).toISOString(); break;
+          case "sourceVersion": pins.binding.sourceVersion = realMediaDigest("different image"); break;
+        }
+        await expect(operator.prepare(input)).rejects.toMatchObject({ code: "review" });
+        expect(await parents()).toEqual([]);
+        expect(wire.posts).toHaveLength(0);
+        expect(wire.image.requests).toHaveLength(0);
+      });
+
+    it("refuses a copied transport or database handle and refuses production before IO", async () => {
+      const fakeDb = { execute: vi.fn() } as unknown as typeof db;
+      expect(() => createPrimaryFeasibilityOperator(fakeDb, deps, wire.primaryTransport, vi.fn())).toThrow(/stopped/);
+      expect(fakeDb.execute).not.toHaveBeenCalled();
+      expect(() => createPrimaryFeasibilityOperator(db, deps, { ...wire.primaryTransport }, vi.fn())).toThrow(/stopped/);
+      vi.stubEnv("NODE_ENV", "production");
+      try { expect(() => createPrimaryFeasibilityOperator(db, deps, wire.primaryTransport, vi.fn())).toThrow(/stopped/); }
+      finally { vi.unstubAllEnvs(); }
+      expect(await parents()).toEqual([]);
+      expect(wire.posts).toHaveLength(0);
+    });
+
+    it.each(["new-session", "wrong-owner", "changed-checkout", "short-access"] as const)(
+      "burns confirmation without a send on %s", async kind => {
+        const { operator, pins, observed } = await offlineMode();
+        const review = await operator.prepare(pins);
+        if (kind === "new-session") await login();
+        else if (kind === "wrong-owner") await login(foreign);
+        else if (kind === "changed-checkout") observed.tree = "c".repeat(40);
+        else await db.update(schema.ebayConnections).set({ accessExpiresAt: sql`clock_timestamp()+interval '100 seconds'` })
+          .where(eq(schema.ebayConnections.ownerId, owner));
+        await expect(operator.confirm(review)).rejects.toMatchObject({ code: "unavailable" });
+        await expect(operator.confirm(review)).rejects.toMatchObject({ code: "review" });
+        expect(await parents()).toEqual([]);
+        expect(wire.posts).toHaveLength(0);
+      });
+
+    it("refuses a mismatched derivative before fencing or dispatch", async () => {
+      const { operator, pins } = await offlineMode();
+      pins.derivativeDigest = realMediaDigest("not the approved derivative");
+      const report = await operator.confirm(await operator.prepare(pins));
+      expect(report).toMatchObject({ feasibility: "not-accepted", requests: { postIntent: false, getIntent: false } });
+      expect((await parents())[0]).toMatchObject({ postIntentAt: null, state: "not-sent" });
+      expect(wire.posts).toHaveLength(0);
+      await noAdmission();
+    });
+
+    it("rechecks the complete journal before confirmation without attempting repair", async () => {
+      const { operator, pins } = await offlineMode(), review = await operator.prepare(pins);
+      const execute = db.execute.bind(db);
+      const read = vi.spyOn(db, "execute").mockImplementationOnce(execute).mockResolvedValueOnce({ rows: [] } as never);
+      try { await expect(operator.confirm(review)).rejects.toMatchObject({ code: "unavailable" }); }
+      finally { read.mockRestore(); }
+      expect(await parents()).toEqual([]);
+      expect(wire.posts).toHaveLength(0);
+      expect(wire.image.requests).toHaveLength(0);
+    });
+
+    it("does not report a cleared budget when the final accounting read fails", async () => {
+      const dispose = returnPng();
+      try {
+        const { operator, pins } = await offlineMode(), review = await operator.prepare(pins);
+        const select = db.select.bind(db);
+        vi.spyOn(db, "select").mockImplementation(((fields?: Record<string, unknown>) => {
+          if (fields && "intent" in fields) throw Error("Synthetic accounting unavailable.");
+          return fields ? select(fields as never) : select();
+        }) as typeof db.select);
+        const report = await operator.confirm(review);
+        expect(report).toMatchObject({ feasibility: "not-accepted", operationSettled: true,
+          requests: { postIntent: null, getIntent: null, postStatus: null, boundedGetStatus: 200, accounting: "unknown" } });
+        expect(wire.posts).toHaveLength(1);
+        expect(wire.image.requests).toHaveLength(1);
+        expect((await parents())[0].postIntentAt).not.toBeNull();
+        expect((await reservations())[0].requestIntentAt).not.toBeNull();
+        await noAdmission();
+      } finally { dispose(); }
+    });
+
+    it("reports an observed GET after cancellation wins the initial result", async () => {
+      const dispose = returnPng(), controller = new AbortController();
+      const download = freshImage.downloadFreshImage;
+      const comparison = vi.spyOn(ordinaryComparison, "compareOrdinaryRgb");
+      let observed: string | undefined;
+      vi.spyOn(freshImage, "downloadFreshImage").mockImplementationOnce(async (...args) => {
+        const started = await download(...args);
+        // Cancel as a consumer of the real synthetic download outcome, before
+        // the workflow receives it. No bytes or transport facts are replaced.
+        void started.result.then(value => {
+          observed = value.diagnostic.outcome;
+          controller.abort();
+        });
+        return started;
+      });
+      try {
+        const { operator, pins } = await offlineMode();
+        const report = await operator.confirm(await operator.prepare(pins), controller.signal);
+        expect(observed).toBe("retrieved");
+        expect(wire.posts).toHaveLength(1);
+        expect(wire.image.requests).toHaveLength(1);
+        expect((await events()).map(e => e.envelope)).toContainEqual(expect.objectContaining({
+          event: "response", reason: "bounded-response", httpStatus: 200, settlement: "settled",
+        }));
+        expect(comparison).not.toHaveBeenCalled();
+        expect(report).toMatchObject({ state: "unknown", associated: false, operationSettled: true, resultSettlement: "unsettled",
+          feasibility: "not-accepted", reason: "cancelled", transport: null, comparison: null, requests: {
+            postIntent: true, getIntent: true, postStatus: 201, boundedGetStatus: 200, accounting: "recorded",
+          } });
+        await noAdmission();
+      } finally { dispose(); }
+    });
+
+    it("waits for cancelled comparison to settle without returning a later match", async () => {
+      const dispose = returnPng(), compare = ordinaryComparison.compareOrdinaryRgb;
+      let enter!: () => void, release!: () => void;
+      const entered = new Promise<void>(done => { enter = done; });
+      const held = new Promise<void>(done => { release = done; });
+      vi.spyOn(ordinaryComparison, "compareOrdinaryRgb").mockImplementationOnce(async (...args) => {
+        const result = await compare(...args);
+        enter();
+        await held;
+        return result;
+      });
+      const cancel = new AbortController(), { operator, pins } = await offlineMode();
+      const running = operator.confirm(await operator.prepare(pins), cancel.signal);
+      let finished = false;
+      void running.then(() => { finished = true; }, () => { finished = true; });
+      try {
+        await Promise.race([entered, running.then(() => { throw Error("Comparison not reached."); })]);
+        cancel.abort();
+        const other = acquirePhotoCapacity();
+        try { expect(() => acquirePhotoCapacity()).toThrow(); }
+        finally { releasePhotoCapacity(other); }
+        await Promise.resolve();
+        expect(finished).toBe(false);
+        release();
+        expect(await running).toMatchObject({ feasibility: "not-accepted", reason: "cancelled", operationSettled: true,
+          resultSettlement: "unsettled", comparison: { verdict: "inconclusive", fullRgbDecode: "not-confirmed" },
+          requests: { postIntent: true, getIntent: true, postStatus: 201, boundedGetStatus: 200 } });
+        expect(wire.posts).toHaveLength(1);
+        expect(wire.image.requests).toHaveLength(1);
+        await noAdmission();
+      } finally { release(); await running.catch(() => {}); dispose(); }
+    });
+  });
 
   it("requires the test environment and a disposable verification database", async () => {
     const execute = vi.fn(async () => ({ rows: [{ name: "marketplace_primary_test" }] }));
@@ -589,6 +853,7 @@ if (policy === IMAGE_VERIFICATION_POLICY) describe("test-only exact RGB primary 
     } finally { resolve(); await op.settled; releasePhotoCapacity(other); dispose(); }
   });
 
+  describe.each(["prototype", "offline operator"])("%s lock expiry", mode => {
   it.each(["pre-POST", "pre-GET", "post-comparison"])("rechecks current time past a demonstrated SQL wait %s", async stage => {
     const dispose = returnPng(), checks = verification.checkIntentContext.bind(verification), windows = verification.window.bind(verification);
     const { rows: [expiry] } = await isolated.pool.query("UPDATE sessions SET expires_at=clock_timestamp()+interval '3 seconds' WHERE id=$1 RETURNING expires_at", [sessionId]);
@@ -626,12 +891,15 @@ if (policy === IMAGE_VERIFICATION_POLICY) describe("test-only exact RGB primary 
         ? crossDeadline(() => checks(...args)) : checks(...args);
     });
     try {
-      const result = await completePrimary();
+      const verdict = mode === "offline operator" ? await (async () => {
+        const { operator, pins } = await offlineMode();
+        return (await operator.confirm(await operator.prepare(pins))).comparison?.verdict;
+      })() : (await completePrimary()).visual?.verdict;
       expect(liveBeforeWait).toBe(true);
       expect(waited).toBe(true);
       // The workflow catches repository errors, so assert the actual refusal here.
       expect(refusal).toBeInstanceOf(VerificationPersistenceError);
-      expect(result.visual?.verdict).not.toBe("match");
+      expect(verdict).not.toBe("match");
       expect(wire.posts).toHaveLength(stage === "pre-POST" ? 0 : 1);
       expect(wire.image.requests).toHaveLength(stage === "post-comparison" ? 1 : 0);
       expect((await parents())[0].postIntentAt).not.toBeNull();
@@ -639,5 +907,6 @@ if (policy === IMAGE_VERIFICATION_POLICY) describe("test-only exact RGB primary 
       await noAdmission();
     } finally { dispose(); }
   }, 12_000);
+  });
 });
 });
