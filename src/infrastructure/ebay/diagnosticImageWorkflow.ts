@@ -14,9 +14,8 @@ import { observeFreshImage, observeFreshMaximumImage, downloadFreshImage, discar
 import { downloadDeferred } from "./imageDownloadWork";
 import type { ImageDownloadDiagnostic, ImageDownloadOperation } from "./imageDownloader";
 import { IMAGE_DOWNLOAD_POLICY_CUTOFF } from "./imageDownloadPolicy";
-import { ImageComparisonError, type ImageComparisonDiagnostic } from "../../application/imageComparison";
-import { prepareImageReference, startImageComparison, discardImageReference, inconclusiveComparison,
-  type ImageComparisonReference, type ImageComparisonOperation } from "../storage/diagnosticImageComparison";
+import { ImageComparisonError, type ComparisonReason, type ImageComparisonDiagnostic } from "../../application/imageComparison";
+import { prepareImageReference, startImageComparison, discardImageReference, inconclusiveComparison } from "../storage/diagnosticImageComparison";
 
 export interface DiagnosticImageDependencies {
   // Trusted server composition supplies the actual Better Auth API and request
@@ -31,14 +30,35 @@ export interface DiagnosticImageDependencies {
   configHash(): string;
   recipe(): string;
 }
-export interface DiagnosticImageResult {
+export interface DiagnosticImageResult<Visual = ImageComparisonDiagnostic> {
   state: "unknown" | "not-sent"; associated: false; retrieved: boolean;
   diagnostic: Readonly<ImageDownloadDiagnostic> | null; settlement: "settled" | "unsettled";
-  visual: Readonly<ImageComparisonDiagnostic> | null;
+  visual: Readonly<Visual> | null;
   acknowledgement: "not-attempted" | "recorded" | "overflow" | "uncertain";
   reason: "completed" | "cancelled" | "deadline" | "busy" | "unavailable";
 }
-export interface DiagnosticImageOperation { result: Promise<Readonly<DiagnosticImageResult>>; settled: Promise<void>; cancel(): void }
+export interface DiagnosticImageOperation<Visual = ImageComparisonDiagnostic> { result: Promise<Readonly<DiagnosticImageResult<Visual>>>; settled: Promise<void>; cancel(): void }
+type ComparisonWindow = { wallUntil: number; monoUntil: number };
+type ComparisonWork<Visual> = { result: Promise<Readonly<Visual>>; settled: Promise<void>; cancel(): void };
+interface PreparedComparison<Visual> {
+  start(bytes: Uint8Array, mime: "image/png" | "image/jpeg", window: ComparisonWindow, signal: AbortSignal, capacity: PhotoCapacity): ComparisonWork<Visual>;
+  discard(): void;
+}
+export interface DiagnosticComparison<Visual> {
+  prepare(photo: PhotoDerivative, operationId: string, window: ComparisonWindow, signal: AbortSignal, capacity: PhotoCapacity): Promise<PreparedComparison<Visual>>;
+  inconclusive(reason: ComparisonReason, settlement?: "settled" | "unsettled"): Visual;
+}
+const m3Comparison: DiagnosticComparison<ImageComparisonDiagnostic> = {
+  async prepare(photo, operationId, window, signal, capacity) {
+    const binding = { operationId, derivativeDigest: photo.derivativeDigest };
+    const reference = await prepareImageReference(photo.bytes, binding, window, signal, capacity);
+    return {
+      start: (bytes, mime, limits, abort, slot) => startImageComparison(reference, { operationId, derivativeDigest: photo.derivativeDigest }, bytes, mime, limits, abort, slot),
+      discard: () => discardImageReference(reference),
+    };
+  },
+  inconclusive: inconclusiveComparison,
+};
 interface Review {
   guard: RealMediaReviewGuard; actionHash: string; operationId: string; sourceDigest: string; recipe: string;
   expires: number; monoUntil: number; lastWall: number; lastMono: number;
@@ -59,12 +79,21 @@ export function diagnosticEnvelope(value: Readonly<ImageDownloadDiagnostic>): Ve
 /** Internal fixed compositions. Neither a review, a successful diagnostic nor
  * any retained row is admission. Profile choice precedes prepare/upload. */
 export function createDiagnosticImageWorkflow(deps: DiagnosticImageDependencies) {
-  return createWorkflow(deps, IMAGE_VERIFICATION_POLICY, observeFreshImage);
+  return createWorkflow(deps, IMAGE_VERIFICATION_POLICY, observeFreshImage, downloadFreshImage, m3Comparison);
 }
 export function createMaximumDiagnosticImageWorkflow(deps: DiagnosticImageDependencies) {
-  return createWorkflow(deps, MAXIMUM_IMAGE_VERIFICATION_POLICY, observeFreshMaximumImage);
+  return createWorkflow(deps, MAXIMUM_IMAGE_VERIFICATION_POLICY, observeFreshMaximumImage, downloadFreshImage, m3Comparison);
 }
-function createWorkflow(deps: DiagnosticImageDependencies, policy: VerificationPolicy, observe: typeof observeFreshImage) {
+
+/** Test composition only. A fixture suite supplies both transport boundaries
+ * explicitly. This seam never selects a provider client or an image field. */
+export function createSyntheticPrimaryDiagnosticWorkflow<Visual>(deps: DiagnosticImageDependencies,
+  transport: { observe: typeof observeFreshImage; download: typeof downloadFreshImage }, comparison: DiagnosticComparison<Visual>) {
+  if (process.env.NODE_ENV !== "test" || process.env.VERCEL) throw new RealMediaError("contract");
+  return createWorkflow(deps, IMAGE_VERIFICATION_POLICY, transport.observe, transport.download, comparison);
+}
+function createWorkflow<Visual>(deps: DiagnosticImageDependencies, policy: VerificationPolicy, observe: typeof observeFreshImage,
+  downloadImage: typeof downloadFreshImage, comparator: DiagnosticComparison<Visual>) {
   const reviews = new WeakMap<object, Review>();
   let used = false;
   async function actor() {
@@ -106,22 +135,22 @@ function createWorkflow(deps: DiagnosticImageDependencies, policy: VerificationP
         return review;
       } catch { throw new RealMediaError("stale"); }
     },
-    confirm(review: unknown, callerSignal?: AbortSignal): DiagnosticImageOperation {
+    confirm(review: unknown, callerSignal?: AbortSignal): DiagnosticImageOperation<Visual> {
       const r = review && typeof review === "object" ? reviews.get(review) : undefined;
       if (!r || used) throw new RealMediaError("stale");
       reviews.delete(review as object); used = true; // Burn before the first await.
-      const result = downloadDeferred<Readonly<DiagnosticImageResult>>(), settled = downloadDeferred<void>(), controller = new AbortController();
+      const result = downloadDeferred<Readonly<DiagnosticImageResult<Visual>>>(), settled = downloadDeferred<void>(), controller = new AbortController();
       let reason: DiagnosticImageResult["reason"] | undefined, finished = false;
       let ref: VerificationReference | undefined, claim: RealMediaClaim | undefined, capacity: PhotoCapacity | undefined;
       let photo: PhotoDerivative | undefined, handle: FreshImageHandle | null = null, download: ImageDownloadOperation | undefined;
       let diagnostic: Readonly<ImageDownloadDiagnostic> | null = null, state: DiagnosticImageResult["state"] = "unknown";
-      let visual: Readonly<ImageComparisonDiagnostic> | null = null, reference: ImageComparisonReference | undefined, comparison: ImageComparisonOperation | undefined;
+      let visual: Readonly<Visual> | null = null, reference: PreparedComparison<Visual> | undefined, comparison: ComparisonWork<Visual> | undefined;
       let acknowledgement: DiagnosticImageResult["acknowledgement"] = "not-attempted";
       const wallEnd = Math.min(r.expires, Date.now() + 30_000), monoEnd = Math.min(r.monoUntil, performance.now() + 30_000);
-      const summary = (settlement: "settled" | "unsettled"): Readonly<DiagnosticImageResult> => Object.freeze({
+      const summary = (settlement: "settled" | "unsettled"): Readonly<DiagnosticImageResult<Visual>> => Object.freeze({
         state, associated: false, retrieved: diagnostic?.outcome === "retrieved", diagnostic, visual, acknowledgement, settlement, reason: reason ?? "completed",
       });
-      const stop = (why: "cancelled" | "deadline") => { if (finished) return; reason ??= why; controller.abort(); if(comparison)visual=inconclusiveComparison(why,"unsettled"); result.resolve(summary("unsettled")); };
+      const stop = (why: "cancelled" | "deadline") => { if (finished) return; reason ??= why; controller.abort(); if(comparison)visual=comparator.inconclusive(why,"unsettled"); result.resolve(summary("unsettled")); };
       const abort = () => stop("cancelled"); callerSignal?.addEventListener("abort", abort, { once: true });
       const timer = setTimeout(() => stop("deadline"), Math.max(1, Math.min(wallEnd - Date.now(), monoEnd - performance.now())));
       const signal = controller.signal;
@@ -162,7 +191,7 @@ function createWorkflow(deps: DiagnosticImageDependencies, policy: VerificationP
           if (!Buffer.isBuffer(photo.bytes) || photo.sourceDigest !== r.sourceDigest || photo.recipe !== r.recipe || photo.contentType !== "image/png" ||
             photo.width !== 500 || photo.height !== 600 || photo.size > CAPTURE_IMAGE_BYTES || photo.size !== photo.bytes.length ||
             realMediaDigest(photo.bytes) !== photo.derivativeDigest) throw new RealMediaError("stale");
-          reference=await prepareImageReference(photo.bytes,{operationId:r.operationId,derivativeDigest:photo.derivativeDigest},
+          reference=await comparator.prepare(photo,r.operationId,
             {wallUntil:wallEnd,monoUntil:monoEnd},signal,capacity);
           await current(r,signal,wallEnd,monoEnd);
           ref = await deps.verification.reserveVerification({ parent: claim, guard, actionHash: realMediaDigest("verification:" + r.actionHash),
@@ -193,7 +222,7 @@ function createWorkflow(deps: DiagnosticImageDependencies, policy: VerificationP
           await captureEvidence(observed.report);
           check(r, signal, wallEnd, monoEnd);
           if (!handle) throw new RealMediaError("stale");
-          download = await downloadFreshImage(handle, binding, { signal, capacity, async intent(times) {
+          download = await downloadImage(handle, binding, { signal, capacity, async intent(times) {
             await current(r, signal, wallEnd, monoEnd);
             ref = await deps.verification.recordRequestIntent(ref!, guard, times); // An uncertain acknowledgement throws: never start DNS/GET.
             if (!sameVerificationPolicy(ref.policy, policy)) throw new RealMediaError("stale");
@@ -217,7 +246,7 @@ function createWorkflow(deps: DiagnosticImageDependencies, policy: VerificationP
                 await current(r,signal,wallEnd,monoEnd);
                 const deadlines=await deps.verification.window(ref!,guard,"intent-recorded");
                 check(r,signal,wallEnd,monoEnd);
-                comparison=startImageComparison(reference,{operationId:r.operationId,derivativeDigest:photo.derivativeDigest},downloaded.data,diagnostic.mime!,
+                comparison=reference.start(downloaded.data,diagnostic.mime!,
                   {wallUntil:Math.min(wallEnd,...Object.values(deadlines)),monoUntil:monoEnd},signal,capacity);
                 visual=await comparison.result;await comparison.settled;
                 // Discard even a late local match if ownership/session/context
@@ -227,7 +256,7 @@ function createWorkflow(deps: DiagnosticImageDependencies, policy: VerificationP
                 check(r,signal,wallEnd,monoEnd);
               }catch(error){
                 const why=signal.aborted?(reason==="deadline"?"deadline":"cancelled"):error instanceof ImageComparisonError?error.reason:"context";
-                visual=inconclusiveComparison(why);
+                visual=comparator.inconclusive(why);
               }
             }
             if (reason && diagnostic.reason !== reason) await record(envelope(reason === "cancelled" ? "cancelled" : reason === "deadline" ? "deadline" : "unavailable", "unsettled", reason === "cancelled" ? "cancelled" : "failure"));
@@ -246,7 +275,7 @@ function createWorkflow(deps: DiagnosticImageDependencies, policy: VerificationP
           discardFreshImage(handle);
           if (download) { download.cancel(); await download.settled; }
           if(comparison){comparison.cancel();await comparison.settled;}
-          discardImageReference(reference);
+          reference?.discard();
           if (ref && reason) await record(envelope("settled", "settled", "settlement"));
           if (Buffer.isBuffer(photo?.bytes)) photo.bytes.fill(0);
           if (capacity) releasePhotoCapacity(capacity);

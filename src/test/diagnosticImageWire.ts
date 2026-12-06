@@ -7,6 +7,7 @@ import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { once } from "node:events";
 import { SANDBOX_CAPTURE_URL } from "../infrastructure/ebay/captureClient";
+import { downloadFreshImage, observeFreshImage } from "../infrastructure/ebay/freshImageCapture";
 import { localImageDns, localImageTls, DOWNLOAD_TEST_CA, DOWNLOAD_TEST_HOST, imageWireResponse } from "./imageDownloaderFixtures";
 
 // TEST ONLY. All native substitutions are asserted before routing to fixtures.
@@ -76,8 +77,20 @@ export async function diagnosticImageWire(databasePort?: number) {
   vi.spyOn(fs, "readFileSync").mockImplementation(((p: never, ...args: never[]) => privatePath(p) ? forbidden() : read(p, ...args)) as typeof fs.readFileSync);
   vi.spyOn(fs.promises, "readFile").mockImplementation(((p: never, ...args: never[]) => privatePath(p) ? forbidden() : readAsync(p, ...args)) as typeof fs.promises.readFile);
   syncBuiltinESMExports();
-  return { posts, uploads, response, resolver, image, allowed,
+  let active = true;
+  const primaryTransport = Object.freeze({
+    observe: (...args: Parameters<typeof observeFreshImage>) => {
+      if (!active || args[1] !== "synthetic-only") throw Error("Active synthetic fixture required.");
+      return observeFreshImage(...args);
+    },
+    download: (...args: Parameters<typeof downloadFreshImage>) => {
+      if (!active) throw Error("Active synthetic fixture required.");
+      return downloadFreshImage(...args);
+    },
+  });
+  return { posts, uploads, response, resolver, image, allowed, primaryTransport,
     async close() {
+      active = false;
       upload.closeAllConnections(); await new Promise<void>(resolve => upload.close(() => resolve()));
       await resolver.close(); await image.close(); expect(forbidden).not.toHaveBeenCalled();
       vi.restoreAllMocks(); vi.unstubAllGlobals(); syncBuiltinESMExports();
