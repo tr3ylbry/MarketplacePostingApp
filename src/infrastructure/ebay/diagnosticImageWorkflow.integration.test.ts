@@ -8,7 +8,9 @@ import { betterAuth } from "better-auth";
 import { testUtils } from "better-auth/plugins";
 import { diagnosticImageWire, SYNTHETIC_PRIMARY, SYNTHETIC_MAXIMUM } from "../../test/diagnosticImageWire";
 import { imageWireResponse } from "../../test/imageDownloaderFixtures";
+import { createPrimaryOnlyDiagnostic } from "../../test/ebay/primaryOnlyDiagnostic";
 import * as nativeComparison from "../storage/diagnosticImageDecode";
+import * as ordinaryComparison from "../storage/ordinaryRgbComparison";
 import { disposableVerificationDatabase } from "../../test/disposableVerificationDatabase";
 import { authOptions } from "../../auth/options";
 import { listingFixture } from "../../test/fixtures";
@@ -58,7 +60,7 @@ let listings: DrizzleListingRepository, images: DrizzleImageRepository, connecti
 let deps: DiagnosticImageDependencies, workflow: ReturnType<typeof createDiagnosticImageWorkflow>, claim: RealMediaClaim | undefined;
 let ref: VerificationReference | undefined, guard: RealMediaReviewGuard | undefined;
 const config = realMediaDigest("synthetic-diagnostic-config"), transactions = new AsyncLocalStorage<boolean>();
-const operations: DiagnosticImageOperation[] = [];
+const operations: Pick<DiagnosticImageOperation, "cancel" | "settled">[] = [];
 const a = schema.ebayRealMediaAttempts, v = schema.ebayImageVerifications, e = schema.ebayImageVerificationOutcomes;
 const parents = () => db.select().from(a).where(eq(a.ownerId, owner));
 const reservations = () => db.select().from(v).where(eq(v.ownerId, owner));
@@ -432,5 +434,202 @@ it.each(["reservation", "intent", "acknowledgement"])("refuses a changed profile
   expect(wire.image.requests).toHaveLength(stage === "acknowledgement" ? 1 : 0);
   if(stage === "acknowledgement") expect(result.acknowledgement).toBe("uncertain");
   await noAdmission();
+});
+
+if (policy === IMAGE_VERIFICATION_POLICY) describe("test-only exact RGB primary diagnostic", () => {
+  async function primary() { return createPrimaryOnlyDiagnostic(db, deps, wire.primaryTransport); }
+  async function start(signal?: AbortSignal) {
+    const prototype = await primary();
+    const op = prototype.confirm(await prototype.prepare(listingId, imageId, seller, source.sourceDigest), signal);
+    operations.push(op);
+    return op;
+  }
+  async function completePrimary(signal?: AbortSignal) {
+    const op = await start(signal);
+    const result = await op.result;
+    await op.settled;
+    return result;
+  }
+  function returnPng(kind: "exact" | "rewrapped" | "changed" | "historical-sized" = "exact") {
+    const original = wire.response.before;
+    let returned: Buffer | undefined;
+    wire.response.before = async (req, body) => {
+      await original(req, body);
+      const boundary = /boundary=(.+)$/.exec(req.headers["content-type"]!)![1];
+      const submitted = body.subarray(body.indexOf("\r\n\r\n") + 4, -Buffer.byteLength(`\r\n--${boundary}--\r\n`));
+      if (kind === "rewrapped") {
+        returned = await sharp(submitted).png({ compressionLevel: 0, palette: false }).toBuffer();
+        expect(returned.equals(submitted)).toBe(false);
+      } else if (kind === "changed") {
+        const pixels = await sharp(submitted).raw().toBuffer();
+        try {
+          pixels[0] ^= 1;
+          returned = await sharp(pixels, { raw: { width: 500, height: 600, channels: 3 } }).png().toBuffer();
+        } finally { pixels.fill(0); }
+      } else if (kind === "historical-sized") {
+        returned = await sharp(submitted).resize(334, 400, { fit: "fill" }).png().toBuffer();
+      } else {
+        returned = Buffer.from(submitted);
+      }
+    };
+    wire.response.image = socket => {
+      expect(returned).toBeDefined();
+      socket.end(imageWireResponse(returned!));
+    };
+    return () => returned?.fill(0);
+  }
+
+  it("requires the test environment and a disposable verification database", async () => {
+    const execute = vi.fn(async () => ({ rows: [{ name: "marketplace_primary_test" }] }));
+    await expect(createPrimaryOnlyDiagnostic({ execute } as unknown as typeof db, deps, wire.primaryTransport)).rejects.toMatchObject({ code: "contract" });
+    const testMode = process.env.NODE_ENV;
+    vi.stubEnv("NODE_ENV", "production");
+    try {
+      execute.mockClear();
+      await expect(createPrimaryOnlyDiagnostic({ execute } as unknown as typeof db, deps, wire.primaryTransport)).rejects.toMatchObject({ code: "contract" });
+      expect(execute).not.toHaveBeenCalled();
+    } finally { vi.stubEnv("NODE_ENV", testMode); }
+    expect(wire.posts).toHaveLength(0);
+    expect(wire.image.requests).toHaveLength(0);
+  });
+
+  it.each([
+    { kind: "exact", verdict: "match", reason: "matched", width: 500, height: 600 },
+    { kind: "rewrapped", verdict: "match", reason: "matched", width: 500, height: 600 },
+    { kind: "changed", verdict: "refused", reason: "pixels", width: 500, height: 600 },
+    { kind: "historical-sized", verdict: "refused", reason: "geometry", width: 334, height: 400 },
+  ] as const)("compares only the primary representation for $kind", async ({ kind, verdict, reason, width, height }) => {
+    const dispose = returnPng(kind);
+    const actual = ordinaryComparison.compareOrdinaryRgb;
+    let nativeReads = 0;
+    const compare = vi.spyOn(ordinaryComparison, "compareOrdinaryRgb").mockImplementationOnce(async (...args) => {
+      expect(transactions.getStore()).not.toBe(true);
+      const metadata = vi.spyOn(sharp.prototype, "metadata");
+      try { return await actual(...args); }
+      finally { nativeReads = metadata.mock.calls.length; metadata.mockRestore(); }
+    });
+    try {
+      const result = await completePrimary();
+      expect(result).toMatchObject({ state: "unknown", associated: false, retrieved: true, settlement: "settled", acknowledgement: "recorded" });
+      expect(result.visual).toEqual({ recipe: ordinaryComparison.ORDINARY_RGB_RECIPE, verdict, reason, encodedDimensions: { width, height }, settlement: "settled", associated: false });
+      expect(compare).toHaveBeenCalledTimes(kind === "historical-sized" ? 0 : 1);
+      expect(nativeReads).toBe(kind === "historical-sized" ? 0 : 2);
+      expect(wire.posts).toHaveLength(1);
+      expect(wire.resolver.questions).toHaveLength(2);
+      expect(wire.image.requests).toHaveLength(1);
+      expect(wire.image.requests[0].toString()).toContain("GET " + new URL(SYNTHETIC_PRIMARY).pathname + new URL(SYNTHETIC_PRIMARY).search + " HTTP/1.1\r\n");
+      expect(wire.image.requests[0].toString()).not.toMatch(/authorization|cookie|referer|synthetic-only|maximum/i);
+      expect((await parents())[0]).toMatchObject({ operation: "capture-only", state: "unknown", postIntentAt: expect.any(String) });
+      expect(await reservations()).toMatchObject([{ ...IMAGE_VERIFICATION_POLICY, phase: "intent-recorded" }]);
+      expect(await events()).toHaveLength(2);
+      expect(JSON.stringify(await events())).not.toMatch(/ordinary-rgb|encodedDimensions|width|height|verdict|opaque|image%41/);
+      expect(JSON.stringify(result)).not.toMatch(/opaque|image%41|seller|token|session|sourceDigest|derivativeDigest|pathname/);
+      await noAdmission();
+    } finally { dispose(); }
+  });
+
+  it.each([null, "https://not-a-fixture.invalid/image.png"])("will not substitute maximum for a missing or refused primary (%s)", async imageUrl => {
+    wire.response.body = () => JSON.stringify({ imageUrl, maxDimensionImageUrl: SYNTHETIC_MAXIMUM, expirationDate: new Date(Date.now() + 3600_000).toISOString() });
+    const result = await completePrimary();
+    expect(result).toMatchObject({ retrieved: false, associated: false, visual: null });
+    expect(wire.posts).toHaveLength(1);
+    expect(wire.resolver.questions).toHaveLength(0);
+    expect(wire.image.requests).toHaveLength(0);
+    expect((await parents())[0].postIntentAt).not.toBeNull();
+    expect((await reservations())[0].requestIntentAt).toBeNull();
+    await noAdmission();
+  });
+
+  it("refuses review copies, repeat confirmation and a new instance over the same fenced photo", async () => {
+    const dispose = returnPng();
+    try {
+      const one = await primary(), review = await one.prepare(listingId, imageId, seller, source.sourceDigest);
+      expect(() => one.confirm({ ...review })).toThrow();
+      const op = one.confirm(review);
+      operations.push(op);
+      expect((await op.result).visual?.verdict).toBe("match");
+      await op.settled;
+      expect(() => one.confirm(review)).toThrow();
+      expect(await completePrimary()).toMatchObject({ visual: null, retrieved: false, associated: false });
+      expect(wire.posts).toHaveLength(1);
+      expect(wire.image.requests).toHaveLength(1);
+      expect(await parents()).toHaveLength(1);
+      expect(await reservations()).toHaveLength(1);
+      await noAdmission();
+    } finally { dispose(); }
+  });
+
+  it("keeps capacity and hides any late match until cancelled comparison settles", async () => {
+    const dispose = returnPng(), actual = ordinaryComparison.compareOrdinaryRgb;
+    let enter!: () => void, resolve!: () => void;
+    const entered = new Promise<void>(done => { enter = done; }), wait = new Promise<void>(done => { resolve = done; });
+    vi.spyOn(ordinaryComparison, "compareOrdinaryRgb").mockImplementationOnce(async (...args) => {
+      const result = await actual(...args);
+      enter();
+      await wait; // Simulate a comparator that delivers a completed match late.
+      return result;
+    });
+    const op = await start(), other = acquirePhotoCapacity();
+    let settled = false;
+    void op.settled.then(() => { settled = true; });
+    try {
+      await Promise.race([entered, op.result.then(() => { throw Error("Comparison never started."); })]);
+      op.cancel();
+      expect(await op.result).toMatchObject({ reason: "cancelled", settlement: "unsettled", visual: { verdict: "inconclusive" }, associated: false });
+      expect(settled).toBe(false);
+      expect(() => acquirePhotoCapacity()).toThrow();
+      resolve();
+      await op.settled;
+      const available = acquirePhotoCapacity();
+      releasePhotoCapacity(available);
+      expect(wire.posts).toHaveLength(1);
+      expect(wire.image.requests).toHaveLength(1);
+      expect((await reservations())[0].requestIntentAt).not.toBeNull();
+      await noAdmission();
+    } finally { resolve(); await op.settled; releasePhotoCapacity(other); dispose(); }
+  });
+
+  it.each(["pre-POST", "pre-GET", "post-comparison"])("rechecks current time past a demonstrated SQL wait %s", async stage => {
+    const dispose = returnPng(), checks = verification.checkIntentContext.bind(verification), windows = verification.window.bind(verification);
+    const { rows: [expiry] } = await isolated.pool.query("UPDATE sessions SET expires_at=clock_timestamp()+interval '3 seconds' WHERE id=$1 RETURNING expires_at", [sessionId]);
+    let checksSeen = 0, waited = false;
+    async function crossDeadline<T>(invoke: () => Promise<T>): Promise<never> {
+      const blocker = await isolated.pool.connect();
+      let outcome: Promise<{ allowed: boolean; value?: T }> | undefined;
+      try {
+        await blocker.query("BEGIN");
+        await blocker.query("SELECT id FROM listings WHERE id=$1 FOR UPDATE", [listingId]);
+        const { rows: [proc] } = await blocker.query("SELECT pg_backend_pid() AS pid, clock_timestamp()<$1::timestamptz AS live", [expiry.expires_at]);
+        expect(proc.live).toBe(true);
+        outcome = invoke().then(value => ({ allowed: true, value }), () => ({ allowed: false }));
+        for (let n = 0; n < 100 && !waited; n++) {
+          waited = (await isolated.pool.query("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND $1::int=ANY(pg_blocking_pids(pid))) AS yes", [proc.pid])).rows[0].yes;
+          if (!waited) await new Promise(done => setTimeout(done, 5));
+        }
+        expect(waited).toBe(true);
+        await isolated.pool.query("SELECT pg_sleep_until($1::timestamptz+interval '30 milliseconds')", [expiry.expires_at]);
+        await blocker.query("ROLLBACK");
+        expect((await outcome).allowed).toBe(false);
+        throw Error("SQL check refused after synthetic session expiry.");
+      } finally { await blocker.query("ROLLBACK"); blocker.release(); await outcome; }
+    }
+    vi.spyOn(verification, "window").mockImplementation((...args) =>
+      stage === "pre-POST" && args[2] === "prepared" ? crossDeadline(() => windows(...args)) : windows(...args));
+    vi.spyOn(verification, "checkIntentContext").mockImplementation((...args) => {
+      checksSeen++;
+      return (stage === "pre-GET" && checksSeen === 1 || stage === "post-comparison" && checksSeen === 2)
+        ? crossDeadline(() => checks(...args)) : checks(...args);
+    });
+    try {
+      const result = await completePrimary();
+      expect(waited).toBe(true);
+      expect(result.visual?.verdict).not.toBe("match");
+      expect(wire.posts).toHaveLength(stage === "pre-POST" ? 0 : 1);
+      expect(wire.image.requests).toHaveLength(stage === "post-comparison" ? 1 : 0);
+      expect((await parents())[0].postIntentAt).not.toBeNull();
+      expect((await reservations())[0].requestIntentAt !== null).toBe(stage !== "pre-POST");
+      await noAdmission();
+    } finally { dispose(); }
+  }, 12_000);
 });
 });
