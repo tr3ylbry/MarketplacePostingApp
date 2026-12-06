@@ -8,13 +8,15 @@ import { syncBuiltinESMExports } from "node:module";
 import { once } from "node:events";
 import { SANDBOX_CAPTURE_URL } from "../infrastructure/ebay/captureClient";
 import { downloadFreshImage, observeFreshImage } from "../infrastructure/ebay/freshImageCapture";
-import { localImageDns, localImageTls, DOWNLOAD_TEST_CA, DOWNLOAD_TEST_HOST, imageWireResponse } from "./imageDownloaderFixtures";
+import { dnsFixtureResponse, localImageDns, localImageTls, DOWNLOAD_TEST_CA, DOWNLOAD_TEST_HOST, imageWireResponse } from "./imageDownloaderFixtures";
 
 // TEST ONLY. All native substitutions are asserted before routing to fixtures.
 // DNS never forwards; download trust/port/peer substitutions prove only local
 // mechanics. The POST is observed over local HTTP, not a provider TLS proof.
 export const SYNTHETIC_PRIMARY = `https://${DOWNLOAD_TEST_HOST}/synthetic/image%41.png?opaque=A%2fb+Q&x=&x=2`;
 export const SYNTHETIC_MAXIMUM = `https://${DOWNLOAD_TEST_HOST}/synthetic/maximum%42.png?opaque=M%2fx+N&x=&x=2`;
+const activePrimaryTransports = new WeakSet<object>();
+export const isActiveDiagnosticPrimaryTransport = (transport: object) => activePrimaryTransports.has(transport);
 export async function diagnosticImageWire(databasePort?: number) {
   const allowed = new Set<number>(databasePort ? [databasePort] : []);
   const forbidden = vi.fn(() => { throw Error("Non-fixture network/private access forbidden."); });
@@ -25,6 +27,7 @@ export async function diagnosticImageWire(databasePort?: number) {
     before: (async () => {}) as (request: http.IncomingMessage, body: Buffer) => Promise<void>,
     send: undefined as undefined | ((request: http.IncomingMessage, res: http.ServerResponse) => void),
     image: (socket: tls.TLSSocket) => { socket.end(imageWireResponse()); },
+    dns: (question: Buffer) => dnsFixtureResponse(question),
     dispatch: (() => {}) as (method: "POST" | "GET") => void,
   };
   const upload = http.createServer((req, res) => {
@@ -39,7 +42,8 @@ export async function diagnosticImageWire(databasePort?: number) {
   });
   upload.listen(0, "127.0.0.1"); await once(upload, "listening");
   const uploadPort = (upload.address() as net.AddressInfo).port;
-  const resolver = await localImageDns(), image = await localImageTls(s => response.image(s));
+  const resolver = await localImageDns((question, socket) => { socket.write(response.dns(question)); });
+  const image = await localImageTls(s => response.image(s));
   for (const port of [uploadPort, resolver.port, image.port]) allowed.add(port);
   vi.stubGlobal("fetch", forbidden); vi.stubGlobal("WebSocket", forbidden);
   vi.spyOn(net.Socket.prototype, "connect").mockImplementation(function (this: net.Socket, ...args: unknown[]) {
@@ -88,9 +92,11 @@ export async function diagnosticImageWire(databasePort?: number) {
       return downloadFreshImage(...args);
     },
   });
+  activePrimaryTransports.add(primaryTransport);
   return { posts, uploads, response, resolver, image, allowed, primaryTransport,
     async close() {
       active = false;
+      activePrimaryTransports.delete(primaryTransport);
       upload.closeAllConnections(); await new Promise<void>(resolve => upload.close(() => resolve()));
       await resolver.close(); await image.close(); expect(forbidden).not.toHaveBeenCalled();
       vi.restoreAllMocks(); vi.unstubAllGlobals(); syncBuiltinESMExports();

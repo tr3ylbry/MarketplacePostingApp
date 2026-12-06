@@ -4,6 +4,9 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import * as schema from "../infrastructure/db/schema";
 
+const openVerificationDatabases = new WeakSet<object>();
+export const isOpenDisposableVerificationDatabase = (db: object) => openVerificationDatabases.has(db);
+
 // No dotenv/private configuration or development fallback. Tests supply only a
 // synthetic URL inside their isolated network namespace.
 export async function disposableVerificationDatabase(migrationsFolder = "drizzle") {
@@ -17,8 +20,14 @@ export async function disposableVerificationDatabase(migrationsFolder = "drizzle
   await admin.query('CREATE DATABASE "' + name + '" TEMPLATE template0');
   const target = new URL(parent); target.pathname = "/" + name;
   const pool = new Pool({ connectionString: target.toString(), max: 12 }), db = drizzle(pool, { schema });
-  async function close() { await pool.end(); await admin.query('DROP DATABASE "' + name + '"'); await admin.end(); }
+  async function close() {
+    openVerificationDatabases.delete(db);
+    await pool.end();
+    await admin.query('DROP DATABASE "' + name + '"');
+    await admin.end();
+  }
   try { await migrate(db, { migrationsFolder }); }
   catch (error) { await close(); throw error; }
+  openVerificationDatabases.add(db);
   return { db, pool, close, name };
 }
