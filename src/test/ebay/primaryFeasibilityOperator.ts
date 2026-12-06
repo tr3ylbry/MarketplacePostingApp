@@ -45,8 +45,9 @@ class OfflinePrimaryRefusal extends Error {
 function refuse(code: OfflinePrimaryRefusal["code"]): never { throw new OfflinePrimaryRefusal(code); }
 
 async function readAccounting(db: Db, ownerId: string, parentId: string | undefined, childId: string | undefined): Promise<PrimaryFeasibilityAccounting> {
-  if (!parentId) return { postIntent: false, getIntent: false, postStatus: null };
+  if (!parentId) return { postIntent: false, getIntent: false, postStatus: null, retainedGetStatus: null };
   const parent = schema.ebayRealMediaAttempts, child = schema.ebayImageVerifications, capture = schema.ebayMediaCaptures;
+  const evidence = schema.ebayImageVerificationOutcomes;
   const [p] = await db.select({ intent: parent.postIntentAt }).from(parent)
     .where(and(eq(parent.id, parentId), eq(parent.ownerId, ownerId)));
   if (!p) return refuse("unavailable");
@@ -59,7 +60,20 @@ async function readAccounting(db: Db, ownerId: string, parentId: string | undefi
   const statuses = await db.select({ status: sql<number | null>`(${capture.report}->>'status')::integer` }).from(capture)
     .where(eq(capture.attemptId, parentId)).limit(2);
   if (statuses.length > 1) return refuse("unavailable");
-  return { postIntent: !!p.intent, getIntent: !!v?.intent, postStatus: statuses[0]?.status ?? null };
+  const boundedResponse = JSON.stringify({
+    version: "diagnostic-verification-v1", event: "response", reason: "bounded-response", settlement: "settled",
+    httpStatus: 200, exceeded: false,
+  });
+  // A late response can supply accounting evidence, not a new result or
+  // permission. Read only existence for this owner, child and spent intent.
+  const [observed] = v?.intent && childId ? await db.select({ found: sql`1` }).from(evidence)
+    .where(and(eq(evidence.verificationId, childId), eq(evidence.ownerId, ownerId),
+      eq(evidence.intentRevision, 1), eq(evidence.protocolConflict, false),
+      sql`${evidence.envelope} @> ${boundedResponse}::jsonb
+        AND (${evidence.envelope}->>'bytes')::integer > 0
+        AND ${evidence.envelope}->>'mime' IN ('image/png', 'image/jpeg')`)).limit(1) : [];
+  return { postIntent: !!p.intent, getIntent: !!v?.intent, postStatus: statuses[0]?.status ?? null,
+    retainedGetStatus: observed ? 200 : null };
 }
 
 /** Offline-only wiring. The checkout reader supplies synthetic evidence, not an

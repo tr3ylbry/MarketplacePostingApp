@@ -3,7 +3,7 @@ import { primaryFeasibilityReport } from "./primaryFeasibilityReport";
 
 vi.mock("server-only", () => ({}));
 
-const facts = { postIntent: true, getIntent: true, postStatus: 201 };
+const facts = { postIntent: true, getIntent: true, postStatus: 201, retainedGetStatus: null };
 const match = () => ({
   state: "unknown", associated: false, retrieved: true, acknowledgement: "recorded", reason: "completed", settlement: "settled",
   diagnostic: { outcome: "retrieved", reason: "retrieved", bytes: 4096, mime: "image/png", exceeded: false,
@@ -25,10 +25,25 @@ it.each([
   { ...facts, getIntent: false },
   { ...facts, postIntent: false },
   { ...facts, postStatus: 500 },
+  { ...facts, retainedGetStatus: 404 },
   { ...facts, url: "not safe to disclose" },
 ])("does not claim usable accounting or acceptance for invalid intent facts", candidate => {
   expect(primaryFeasibilityReport(match(), candidate)).toMatchObject({
     feasibility: "not-accepted", requests: { accounting: "unknown", postIntent: null, getIntent: null, boundedGetStatus: 200 },
+  });
+});
+
+it("reports retained HTTP 200 without manufacturing a transport result or accepting a cancellation", () => {
+  const cancelled = {
+    ...match(), reason: "cancelled", retrieved: false, diagnostic: null, visual: null, settlement: "unsettled",
+  };
+  expect(primaryFeasibilityReport(cancelled, { ...facts, retainedGetStatus: 200 })).toMatchObject({
+    feasibility: "not-accepted", reason: "cancelled", operationSettled: true, resultSettlement: "unsettled",
+    transport: null, comparison: null,
+    requests: { accounting: "recorded", getIntent: true, boundedGetStatus: 200 },
+  });
+  expect(primaryFeasibilityReport(cancelled, { ...facts, getIntent: false, retainedGetStatus: 200 })).toMatchObject({
+    requests: { accounting: "unknown", getIntent: null, boundedGetStatus: null },
   });
 });
 
@@ -64,6 +79,9 @@ it("retains only allowlisted DNS categories and no observed HTTP status after DN
   expect(report).toMatchObject({ feasibility: "not-accepted", comparison: null,
     transport: { dns: { phase: "parse", reason: "missing-terminal-soa", nativeCode: null } },
     requests: { getIntent: true, boundedGetStatus: null, accounting: "recorded" } });
+  expect(primaryFeasibilityReport(input, { ...facts, retainedGetStatus: 200 })).toMatchObject({
+    requests: { getIntent: null, boundedGetStatus: null, accounting: "unknown" },
+  });
   expect(() => primaryFeasibilityReport({
     ...input, diagnostic: { ...input.diagnostic, dns: { ...input.diagnostic.dns, packet: "private" } },
   }, facts)).toThrow();

@@ -12,6 +12,7 @@ import { createPrimaryOnlyDiagnostic } from "../../test/ebay/primaryOnlyDiagnost
 import { createPrimaryFeasibilityOperator, type PrimaryFeasibilityPins } from "../../test/ebay/primaryFeasibilityOperator";
 import { PRIMARY_FEASIBILITY_MODE } from "../../test/ebay/primaryFeasibilityReport";
 import * as nativeComparison from "../storage/diagnosticImageDecode";
+import * as freshImage from "./freshImageCapture";
 import * as ordinaryComparison from "../storage/ordinaryRgbComparison";
 import { disposableVerificationDatabase } from "../../test/disposableVerificationDatabase";
 import { authOptions } from "../../auth/options";
@@ -671,6 +672,39 @@ if (policy === IMAGE_VERIFICATION_POLICY) describe("test-only exact RGB primary 
         expect(wire.image.requests).toHaveLength(1);
         expect((await parents())[0].postIntentAt).not.toBeNull();
         expect((await reservations())[0].requestIntentAt).not.toBeNull();
+        await noAdmission();
+      } finally { dispose(); }
+    });
+
+    it("reports an observed GET after cancellation wins the initial result", async () => {
+      const dispose = returnPng(), controller = new AbortController();
+      const download = freshImage.downloadFreshImage;
+      const comparison = vi.spyOn(ordinaryComparison, "compareOrdinaryRgb");
+      let observed: string | undefined;
+      vi.spyOn(freshImage, "downloadFreshImage").mockImplementationOnce(async (...args) => {
+        const started = await download(...args);
+        // Cancel as a consumer of the real synthetic download outcome, before
+        // the workflow receives it. No bytes or transport facts are replaced.
+        void started.result.then(value => {
+          observed = value.diagnostic.outcome;
+          controller.abort();
+        });
+        return started;
+      });
+      try {
+        const { operator, pins } = await offlineMode();
+        const report = await operator.confirm(await operator.prepare(pins), controller.signal);
+        expect(observed).toBe("retrieved");
+        expect(wire.posts).toHaveLength(1);
+        expect(wire.image.requests).toHaveLength(1);
+        expect((await events()).map(e => e.envelope)).toContainEqual(expect.objectContaining({
+          event: "response", reason: "bounded-response", httpStatus: 200, settlement: "settled",
+        }));
+        expect(comparison).not.toHaveBeenCalled();
+        expect(report).toMatchObject({ state: "unknown", associated: false, operationSettled: true, resultSettlement: "unsettled",
+          feasibility: "not-accepted", reason: "cancelled", transport: null, comparison: null, requests: {
+            postIntent: true, getIntent: true, postStatus: 201, boundedGetStatus: 200, accounting: "recorded",
+          } });
         await noAdmission();
       } finally { dispose(); }
     });

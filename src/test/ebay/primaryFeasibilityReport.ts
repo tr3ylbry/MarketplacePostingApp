@@ -57,7 +57,9 @@ const accounting = z.strictObject({
   postIntent: z.boolean(),
   getIntent: z.boolean(),
   postStatus: z.number().int().min(100).max(599).nullable(),
-}).refine(a => (a.postStatus === null || a.postIntent) && (!a.getIntent || (a.postIntent && a.postStatus === 201)));
+  retainedGetStatus: z.literal(200).nullable(),
+}).refine(a => (a.postStatus === null || a.postIntent) && (!a.getIntent || (a.postIntent && a.postStatus === 201)) &&
+  (a.retainedGetStatus === null || a.getIntent));
 
 export type PrimaryFeasibilityAccounting = z.infer<typeof accounting>;
 
@@ -66,7 +68,8 @@ export type PrimaryFeasibilityAccounting = z.infer<typeof accounting>;
 export function primaryFeasibilityReport(result: unknown, retained: unknown) {
   const o = outcome.parse(result);
   const parsed = accounting.safeParse(retained);
-  const facts = parsed.success && (!o.retrieved || parsed.data.getIntent) ? parsed.data : null;
+  const facts = parsed.success && (!o.retrieved || parsed.data.getIntent) &&
+    (parsed.data.retainedGetStatus === null || o.diagnostic?.outcome !== "refused") ? parsed.data : null;
   const check = o.visual;
   const matched = facts?.postIntent === true && facts.getIntent && facts.postStatus === 201 && o.retrieved &&
     o.reason === "completed" && o.settlement === "settled" && o.state === "unknown" &&
@@ -96,7 +99,7 @@ export function primaryFeasibilityReport(result: unknown, retained: unknown) {
       postIntent: facts?.postIntent ?? null,
       getIntent: facts?.getIntent ?? null,
       postStatus: facts?.postStatus ?? null,
-      boundedGetStatus: o.retrieved ? 200 : null,
+      boundedGetStatus: o.retrieved ? 200 : facts?.retainedGetStatus ?? null,
       accounting: facts ? "recorded" : "unknown",
     },
     cleanup: "not-run",
