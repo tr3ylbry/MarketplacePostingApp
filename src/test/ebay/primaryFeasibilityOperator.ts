@@ -1,17 +1,16 @@
-import { and, eq, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { z } from "zod";
 import { assertVerificationJournal } from "../../../scripts/image-verification-context";
 import { ownerIdSchema } from "../../application/owner";
 import { mediaHash, mediaId, realMediaDigest, type RealMediaSnapshot } from "../../application/ebayRealMedia";
-import { IMAGE_VERIFICATION_POLICY } from "../../application/ebayImageVerificationPersistence";
-import * as schema from "../../infrastructure/db/schema";
+import type * as schema from "../../infrastructure/db/schema";
 import type { DiagnosticImageDependencies } from "../../infrastructure/ebay/diagnosticImageWorkflow";
 import { ORDINARY_RGB_RECIPE } from "../../infrastructure/storage/ordinaryRgbComparison";
 import { PHOTO_RECIPE } from "../../infrastructure/storage/photoDerivative/transformPhoto";
 import { isOpenDisposableVerificationDatabase } from "../disposableVerificationDatabase";
 import { isActiveDiagnosticPrimaryTransport, type diagnosticImageWire } from "../diagnosticImageWire";
 import { PRIMARY_FEASIBILITY_MODE, primaryFeasibilityReport, type PrimaryFeasibilityAccounting } from "./primaryFeasibilityReport";
+import { readPrimaryFeasibilityAccounting } from "../../../scripts/primary-feasibility-accounting";
 import { createPrimaryOnlyDiagnostic } from "./primaryOnlyDiagnostic";
 
 type Db = NodePgDatabase<typeof schema>;
@@ -43,38 +42,6 @@ class OfflinePrimaryRefusal extends Error {
   }
 }
 function refuse(code: OfflinePrimaryRefusal["code"]): never { throw new OfflinePrimaryRefusal(code); }
-
-async function readAccounting(db: Db, ownerId: string, parentId: string | undefined, childId: string | undefined): Promise<PrimaryFeasibilityAccounting> {
-  if (!parentId) return { postIntent: false, getIntent: false, postStatus: null, retainedGetStatus: null };
-  const parent = schema.ebayRealMediaAttempts, child = schema.ebayImageVerifications, capture = schema.ebayMediaCaptures;
-  const evidence = schema.ebayImageVerificationOutcomes;
-  const [p] = await db.select({ intent: parent.postIntentAt }).from(parent)
-    .where(and(eq(parent.id, parentId), eq(parent.ownerId, ownerId)));
-  if (!p) return refuse("unavailable");
-  const [v] = childId ? await db.select({ intent: child.requestIntentAt, field: child.targetField, contract: child.contractVersion })
-    .from(child).where(and(eq(child.id, childId), eq(child.ownerId, ownerId), eq(child.uploadAttemptId, parentId))) : [];
-  if (childId && (!v || v.field !== IMAGE_VERIFICATION_POLICY.targetField || v.contract !== IMAGE_VERIFICATION_POLICY.contractVersion)) {
-    return refuse("unavailable");
-  }
-  // Project only the bounded HTTP status, never the retained structural report.
-  const statuses = await db.select({ status: sql<number | null>`(${capture.report}->>'status')::integer` }).from(capture)
-    .where(eq(capture.attemptId, parentId)).limit(2);
-  if (statuses.length > 1) return refuse("unavailable");
-  const boundedResponse = JSON.stringify({
-    version: "diagnostic-verification-v1", event: "response", reason: "bounded-response", settlement: "settled",
-    httpStatus: 200, exceeded: false,
-  });
-  // A late response can supply accounting evidence, not a new result or
-  // permission. Read only existence for this owner, child and spent intent.
-  const [observed] = v?.intent && childId ? await db.select({ found: sql`1` }).from(evidence)
-    .where(and(eq(evidence.verificationId, childId), eq(evidence.ownerId, ownerId),
-      eq(evidence.intentRevision, 1), eq(evidence.protocolConflict, false),
-      sql`${evidence.envelope} @> ${boundedResponse}::jsonb
-        AND (${evidence.envelope}->>'bytes')::integer > 0
-        AND ${evidence.envelope}->>'mime' IN ('image/png', 'image/jpeg')`)).limit(1) : [];
-  return { postIntent: !!p.intent, getIntent: !!v?.intent, postStatus: statuses[0]?.status ?? null,
-    retainedGetStatus: observed ? 200 : null };
-}
 
 /** Offline-only wiring. The checkout reader supplies synthetic evidence, not an
  * executable Git verifier. There is no CLI, environment reader or live adapter. */
@@ -168,7 +135,7 @@ export function createPrimaryFeasibilityOperator(db: Db, deps: DiagnosticImageDe
           // If a mutating call lost its acknowledgement, do not infer an
           // unused slot from a missing local ID.
           if ((!claimStarted || parentId) && (!reserveStarted || childId)) {
-            try { accounting = await readAccounting(db, ownerId, parentId, childId); }
+            try { accounting = await readPrimaryFeasibilityAccounting(db, ownerId, parentId, childId); }
             catch { /* Unknown, not permission to retry. */ }
           }
           return primaryFeasibilityReport(result, accounting);

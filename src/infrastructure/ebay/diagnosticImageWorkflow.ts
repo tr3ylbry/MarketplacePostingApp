@@ -16,6 +16,7 @@ import type { ImageDownloadDiagnostic, ImageDownloadOperation } from "./imageDow
 import { IMAGE_DOWNLOAD_POLICY_CUTOFF } from "./imageDownloadPolicy";
 import { ImageComparisonError, type ComparisonReason, type ImageComparisonDiagnostic } from "../../application/imageComparison";
 import { prepareImageReference, startImageComparison, discardImageReference, inconclusiveComparison } from "../storage/diagnosticImageComparison";
+import { strictPrimaryComparison } from "../storage/primaryRgbDiagnosticComparison";
 
 export interface DiagnosticImageDependencies {
   // Trusted server composition supplies the actual Better Auth API and request
@@ -85,6 +86,13 @@ export function createMaximumDiagnosticImageWorkflow(deps: DiagnosticImageDepend
   return createWorkflow(deps, MAXIMUM_IMAGE_VERIFICATION_POLICY, observeFreshMaximumImage, downloadFreshImage, m3Comparison);
 }
 
+/** Manual-only fixed composition. A sealed plan consumes the same durable
+ * action on each invocation, including a claim that never reached POST. */
+export function createPrimaryFeasibilityWorkflow(deps: DiagnosticImageDependencies, seal: string) {
+  const action = realMediaDigest("primary-feasibility-manual-v1:" + mediaHash.parse(seal));
+  return createWorkflow(deps, IMAGE_VERIFICATION_POLICY, observeFreshImage, downloadFreshImage, strictPrimaryComparison, action);
+}
+
 /** Test composition only. A fixture suite supplies both transport boundaries
  * explicitly. This seam never selects a provider client or an image field. */
 export function createSyntheticPrimaryDiagnosticWorkflow<Visual>(deps: DiagnosticImageDependencies,
@@ -93,7 +101,7 @@ export function createSyntheticPrimaryDiagnosticWorkflow<Visual>(deps: Diagnosti
   return createWorkflow(deps, IMAGE_VERIFICATION_POLICY, transport.observe, transport.download, comparison);
 }
 function createWorkflow<Visual>(deps: DiagnosticImageDependencies, policy: VerificationPolicy, observe: typeof observeFreshImage,
-  downloadImage: typeof downloadFreshImage, comparator: DiagnosticComparison<Visual>) {
+  downloadImage: typeof downloadFreshImage, comparator: DiagnosticComparison<Visual>, actionHash?: string) {
   const reviews = new WeakMap<object, Review>();
   let used = false;
   async function actor() {
@@ -130,7 +138,7 @@ function createWorkflow<Visual>(deps: DiagnosticImageDependencies, policy: Verif
           !b.mediaGrant || b.ownerId !== a.ownerId || b.sellerKey !== expectedSeller || b.configHash !== deps.configHash()) throw new RealMediaError("stale");
         const review = Object.freeze({ diagnosticOnly: true, associated: false, policy, expiresAt: new Date(expires).toISOString() });
         reviews.set(review, { guard: { binding: Object.freeze({ ...b }), sessionId: a.id }, sourceDigest: expectedSourceDigest,
-          recipe: deps.recipe(), actionHash: realMediaDigest(randomUUID()), operationId: randomUUID(), expires,
+          recipe: deps.recipe(), actionHash: actionHash ?? realMediaDigest(randomUUID()), operationId: randomUUID(), expires,
           monoUntil: mono + expires - wall, lastWall: wall, lastMono: mono });
         return review;
       } catch { throw new RealMediaError("stale"); }
