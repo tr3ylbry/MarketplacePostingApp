@@ -32,7 +32,7 @@ export class DrizzleEbayConnectionRepository implements EbayConnectionRepository
       if (!connection || connection.configHash !== configHash) throw new EbayError("state");
       const consumed = await tx.update(states).set({ consumedAt: now }).where(and(eq(states.hash, hash), eq(states.ownerId, owner), eq(states.sessionHash, sessionHash), eq(states.configHash, configHash), eq(states.connectionVersion, connection.version), isNull(states.consumedAt), gt(states.expiresAt, now))).returning();
       if (!consumed.length) throw new EbayError("state");
-      return { ...mapped(connection), requestedScopes: consumed[0].requestedScopes };
+      return { ...mapped(connection), requestedScopes: consumed[0].requestedScopes, stateExpiresAt: consumed[0].expiresAt };
     });
   }
   async connect(owner: string, version: string, values: ConnectedValues, now: string) {

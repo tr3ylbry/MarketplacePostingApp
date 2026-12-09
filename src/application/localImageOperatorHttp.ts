@@ -1,3 +1,4 @@
+import { observeUnbound, type EbayCallbackObservation } from "./ebayCallbackObservation";
 import { localOperatorRequest, LOCAL_IMAGE_OPERATOR_ORIGIN, LocalOperatorError, type LocalOperatorResponse } from "./localImageOperator";
 
 export const localOperatorHeaders = { "Cache-Control":"private, no-store", "Referrer-Policy":"no-referrer", "X-Content-Type-Options":"nosniff" };
@@ -11,16 +12,25 @@ export interface LocalOperatorHttpDependencies {
 
 // Rejected previews/foreign requests must not consume OAuth state or stop an
 // activation. This runs before looking up any durable callback binding.
-export function rejectLocalOperatorCallback(request:Request,path:"callback"|"declined"):Response|null {
-  if(request.method!=="GET")return new Response(null,{status:405,headers:{...localOperatorHeaders,Allow:"GET"}});
+export function rejectLocalOperatorCallback(request:Request,path:"callback"|"declined",observation?:EbayCallbackObservation):Response|null {
+  if(request.method!=="GET"){
+    observeUnbound(observation,"method-refused");
+    return new Response(null,{status:405,headers:{...localOperatorHeaders,Allow:"GET"}});
+  }
   try {
     const url=new URL(request.url),h=request.headers;
     if(url.origin!==LOCAL_IMAGE_OPERATOR_ORIGIN||url.pathname!==`/api/integrations/ebay/${path}`||h.get("host")!=="127.0.0.1:3000"||
       (h.has("x-forwarded-host")&&h.get("x-forwarded-host")!=="127.0.0.1:3000")||
-      (h.has("x-forwarded-proto")&&h.get("x-forwarded-proto")!=="https")||
-      ["state","code","error"].some(k=>url.searchParams.getAll(k).length>1))throw Error();
+      (h.has("x-forwarded-proto")&&h.get("x-forwarded-proto")!=="https"))throw Error();
+    if(["state","code","error"].some(k=>url.searchParams.getAll(k).length>1)){
+      observeUnbound(observation,"parameters-refused");
+      return new Response("Invalid callback.",{status:400,headers:localOperatorHeaders});
+    }
     return null;
-  }catch {return new Response("Invalid callback.",{status:400,headers:localOperatorHeaders});}
+  }catch {
+    observeUnbound(observation,"origin-refused");
+    return new Response("Invalid callback.",{status:400,headers:localOperatorHeaders});
+  }
 }
 
 // No caller-supplied owner, host, content pin, credential or target is accepted.
