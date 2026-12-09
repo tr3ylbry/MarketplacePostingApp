@@ -14,6 +14,7 @@ import { LocalOperatorError, type LocalOperatorView } from "../src/application/l
 import { mediaSessionHash } from "../src/application/ebayRealMedia";
 import { handleLocalOperatorRequest, rejectLocalOperatorCallback, type LocalOperatorActor, localOperatorHeaders } from "../src/application/localImageOperatorHttp";
 import { handleEbayCallback } from "../src/application/ebayCallback";
+import { observeUnbound, type EbayCallbackObservation } from "../src/application/ebayCallbackObservation";
 import { openLocalDatabasePool, openLocalSessionReader, localDatabase, LOCAL_ORIGIN } from "./local-session";
 import { assertLocalOperatorSource, localOperatorContext, type LocalOperatorActivationContext } from "./local-image-operator-source";
 import { assertVerificationJournal } from "./image-verification-context";
@@ -134,9 +135,10 @@ export async function localImageOperatorApi(request:Request,env=process.env) {
 // Normal callbacks remain unchanged. A durable operator state is recognized
 // even after its launcher has disappeared, so it cannot fall through to normal
 // authorization and silently gain another exchange after a restart.
-export async function localImageOperatorCallback(request:Request,path:"callback"|"declined",env=process.env):Promise<Response|null> {
+export async function localImageOperatorCallback(request:Request,path:"callback"|"declined",env=process.env,
+  observation?:EbayCallbackObservation):Promise<Response|null> {
   if(env.MARKETPLACE_TEST_BUILD==="1"||env.BETTER_AUTH_URL!==LOCAL_ORIGIN||env.VERCEL)return null;
-  const rejection=rejectLocalOperatorCallback(request,path);if(rejection)return rejection;
+  const rejection=rejectLocalOperatorCallback(request,path,observation);if(rejection)return rejection;
   const callbackUrl=new URL(request.url),state=callbackUrl.searchParams.get("state");
   if(!state) {
     // Some genuine declines omit state. Only the active, same-session pending
@@ -152,7 +154,10 @@ export async function localImageOperatorCallback(request:Request,path:"callback"
       return new Response(null,{status:303,headers:{...localOperatorHeaders,Location:`${LOCAL_ORIGIN}/operator/ebay-image-verification`}});
     });
   }
-  if(!/^[A-Za-z0-9_-]{43}$/.test(state))return new Response("Invalid callback.",{status:400,headers:localOperatorHeaders});
+  if(!/^[A-Za-z0-9_-]{43}$/.test(state)){
+    observeUnbound(observation,"state-invalid");
+    return new Response("Invalid callback.",{status:400,headers:localOperatorHeaders});
+  }
   const hash=createHash("sha256").update(state).digest("hex");
   if(!env.LOCAL_IMAGE_OPERATOR_ID) {
     // Ordinary local-HTTPS authentication supports its normal configured DB,
@@ -163,7 +168,9 @@ export async function localImageOperatorCallback(request:Request,path:"callback"
     const present=await db.execute(sql`SELECT to_regclass('public.local_image_operator_activations') AS name`);
     if(!present.rows[0]?.name)return null;
     const row=await new DrizzleLocalImageOperatorRepository(db).byStateHash(hash);
-    return row?new Response("The local diagnostic authorization stopped. Do not repeat it.",{status:409,headers:localOperatorHeaders}):null;
+    if(!row)return null;
+    observeUnbound(observation,"operator-state-refused");
+    return new Response("The local diagnostic authorization stopped. Do not repeat it.",{status:409,headers:localOperatorHeaders});
   }
   const pool=openLocalDatabasePool(env,"execution",true);pool.on("error",()=>{});
   try {

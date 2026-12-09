@@ -1,7 +1,8 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { ownerIdSchema } from "./owner";
-import { EBAY_DISCOVERY_SCOPES, ebayScopesFor, sameEbayScopes, hasEbayReadinessScopes, validEbayScopes, EbayError, type EbayAuthorizationProfile, type EbayConfig, type EbayConnection, type EbayConnectionRepository, type EbayGateway, type EbayTokens, type TokenEnvelope } from "./ebayConnection";
+import { observeBound, observeConsumed, observeUnbound, type EbayCallbackObservation } from "./ebayCallbackObservation";
+import { EBAY_OAUTH_STATE_SECONDS, EBAY_DISCOVERY_SCOPES, ebayScopesFor, sameEbayScopes, hasEbayReadinessScopes, validEbayScopes, EbayError, type EbayAuthorizationProfile, type EbayConfig, type EbayConnection, type EbayConnectionRepository, type EbayGateway, type EbayTokens, type TokenEnvelope } from "./ebayConnection";
 interface Cipher { encrypt(value: string, aad: string): TokenEnvelope; decrypt(value: TokenEnvelope, aad: string): string }
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 const stateValue = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
@@ -51,37 +52,75 @@ export function createEbayConnectionService(repo: EbayConnectionRepository, gate
   }
   return {
     status, accessContext,
-    async begin(owner: string, sessionId: string, profile?: EbayAuthorizationProfile) {
+    async begin(owner: string, sessionId: string, profile?: EbayAuthorizationProfile, onMediaStateCommitted?: (expiresAt: string) => void) {
       ownerIdSchema.parse(owner); if (!sessionId) throw new EbayError("state");
       if (profile !== undefined && profile !== "identity" && profile !== "readiness" && profile !== "media-discovery") throw new EbayError("scopes");
       const existing = await repo.connection(owner);
       const requested = [...ebayScopesFor(profile ?? (existing && hasEbayReadinessScopes(existing.scopes) ? "readiness" : "identity"))];
       const state = randomBytes(32).toString("base64url"), now = clock();
-      await repo.begin(owner, hash(sessionId), config.fingerprint, hash(state), now.toISOString(), add(now, 600), requested);
+      const expiresAt = add(now, EBAY_OAUTH_STATE_SECONDS);
+      await repo.begin(owner, hash(sessionId), config.fingerprint, hash(state), now.toISOString(), expiresAt, requested);
+      if (profile === "media-discovery") {
+        // A local observer may arm only after the begin transaction returns.
+        try { onMediaStateCommitted?.(expiresAt); } catch { /* best effort */ }
+      }
       const url = new URL("https://auth.sandbox.ebay.com/oauth2/authorize");
       url.search = new URLSearchParams({ client_id: config.clientId, response_type: "code", redirect_uri: config.ruName, scope: requested.join(" "), state }).toString();
       return url.toString();
     },
-    async complete(owner: string, sessionId: string, rawState: unknown, code: unknown, denied = false) {
-      ownerIdSchema.parse(owner); if (!sessionId || !stateValue.safeParse(rawState).success) throw new EbayError("state");
-      const row = await repo.consume(owner, hash(sessionId), config.fingerprint, hash(rawState as string), clock().toISOString());
-      if (denied) return "denied" as const;
-      if (!z.string().min(1).max(16000).refine(s => !/[\r\n\0]/.test(s)).safeParse(code).success) throw new EbayError("state");
+    async complete(owner: string, sessionId: string, rawState: unknown, code: unknown, denied = false, observation?: EbayCallbackObservation) {
+      ownerIdSchema.parse(owner);
+      if (!sessionId || !stateValue.safeParse(rawState).success) {
+        observeUnbound(observation, "state-invalid");
+        throw new EbayError("state");
+      }
+      let row;
+      try { row = await repo.consume(owner, hash(sessionId), config.fingerprint, hash(rawState as string), clock().toISOString()); }
+      catch (error) { observeUnbound(observation, "state-consumption-unconfirmed"); throw error; }
+      if (observation) observeConsumed(observation, { expiresAt: row.stateExpiresAt, sellerId: row.sellerId, scopes: row.requestedScopes });
+      if (denied) {
+        observeBound(observation, "denied");
+        return "denied" as const;
+      }
+      if (!z.string().min(1).max(16000).refine(s => !/[\r\n\0]/.test(s)).safeParse(code).success) {
+        observeBound(observation, "code-refused");
+        throw new EbayError("state");
+      }
       const issuedAt = clock();
-      const tokens = await gateway.exchange(code as string), granted = scopes(tokens, row.requestedScopes);
-      if (!tokens.refreshToken || !tokens.refreshExpiresIn) throw new EbayError("auth");
+      observeBound(observation, "exchange-started");
+      let tokens;
+      try { tokens = await gateway.exchange(code as string); }
+      catch (error) { observeBound(observation, "exchange-failed"); throw error; }
+      observeBound(observation, "exchange-returned");
+      let granted;
+      try { granted = scopes(tokens, row.requestedScopes); }
+      catch (error) { observeBound(observation, "grant-refused"); throw error; }
+      if (!tokens.refreshToken || !tokens.refreshExpiresIn) {
+        observeBound(observation, "refresh-metadata-missing");
+        throw new EbayError("auth");
+      }
       let identity;
+      observeBound(observation, "get-user-started");
       try { identity = await gateway.identity(tokens.accessToken); }
       catch {
+        observeBound(observation, "get-user-failed");
         // Failed reauthorization must not destroy an existing verified connection.
         if (row.status !== "connected" || !row.access || !row.refresh) await repo.invalidate(owner, row.version, "identity-unverified");
         throw new EbayError("identity");
       }
-      if (identity.source !== "trading-get-user" || !/^[a-f0-9]{64}$/.test(identity.sellerId) || !identity.label || (row.sellerId && row.sellerId !== identity.sellerId)) throw new EbayError("identity");
+      if (identity.source !== "trading-get-user" || !/^[a-f0-9]{64}$/.test(identity.sellerId) || !identity.label || (row.sellerId && row.sellerId !== identity.sellerId)) {
+        observeBound(observation, "seller-mismatch");
+        throw new EbayError("identity");
+      }
+      observeBound(observation, "get-user-verified");
       const now = clock();
-      await repo.connect(owner, row.version, { sellerId: identity.sellerId, sellerLabel: identity.label,
-        access: cipher.encrypt(tokens.accessToken, aad(row, "access", identity.sellerId)), refresh: cipher.encrypt(tokens.refreshToken, aad(row, "refresh", identity.sellerId)),
-        accessExpiresAt: add(issuedAt, tokens.expiresIn), refreshExpiresAt: add(issuedAt, tokens.refreshExpiresIn), scopes: granted }, now.toISOString());
+      observeBound(observation, "save-started");
+      try {
+        await repo.connect(owner, row.version, { sellerId: identity.sellerId, sellerLabel: identity.label,
+          access: cipher.encrypt(tokens.accessToken, aad(row, "access", identity.sellerId)), refresh: cipher.encrypt(tokens.refreshToken, aad(row, "refresh", identity.sellerId)),
+          accessExpiresAt: add(issuedAt, tokens.expiresIn), refreshExpiresAt: add(issuedAt, tokens.refreshExpiresIn), scopes: granted }, now.toISOString());
+      } catch (error) { observeBound(observation, "save-unconfirmed"); throw error; }
+      observeBound(observation, "saved");
       return "connected" as const;
     },
     async accessToken(owner: string): Promise<string> { return (await accessContext(owner)).token; },

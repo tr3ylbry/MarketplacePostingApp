@@ -1,3 +1,4 @@
+export const EBAY_OAUTH_STATE_SECONDS = 600;
 export const EBAY_SCOPES = ["https://api.ebay.com/oauth/api_scope"] as const;
 export const EBAY_READINESS_SCOPES = [...EBAY_SCOPES,
   "https://api.ebay.com/oauth/api_scope/sell.account.readonly",
@@ -55,7 +56,7 @@ export type ConnectedValues = Pick<EbayConnection, "sellerId" | "sellerLabel" | 
 export interface EbayConnectionRepository {
   connection(owner: string): Promise<EbayConnection | null>;
   begin(owner: string, sessionHash: string, configHash: string, stateHash: string, now: string, expires: string, requestedScopes?: readonly string[]): Promise<void>;
-  consume(owner: string, sessionHash: string, configHash: string, stateHash: string, now: string): Promise<EbayConnection & { requestedScopes: string[] }>;
+  consume(owner: string, sessionHash: string, configHash: string, stateHash: string, now: string): Promise<EbayConnection & { requestedScopes: string[]; stateExpiresAt?: string }>;
   connect(owner: string, version: string, values: ConnectedValues, now: string): Promise<void>;
   disconnect(owner: string): Promise<void>;
   claim(owner: string, version: string, token: string, now: string, until: string): Promise<EbayConnection>;

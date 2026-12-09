@@ -69,6 +69,8 @@ Callbacks require the initiating active database session and one-use state befor
 
 Callback responses are private/no-store, no-referrer, nosniff and asset-free with a restrictive CSP. Processing redirects to a fixed clean settings URL; codes/state are never echoed. UI/actions expose safe status/label/permission metadata, not tokens/envelopes/headers. No token belongs in localStorage/sessionStorage. Development logging excludes eBay and GitHub callback paths; provider errors omit raw bodies. Future proxy/APM must preserve those redaction rules.
 
+The optional [redacted callback observer](ebay-callback-observation.md) is default-off and limited to an independently approved local consent attempt. It is not another authorization path.
+
 Disconnect removes local credentials and invalidates pending work, but does **not** revoke provider consent remotely. Revoke through eBay separately if needed. A transmitted request cannot be recalled; stale results cannot restore disconnected credentials.
 
 ## Validation and acceptance

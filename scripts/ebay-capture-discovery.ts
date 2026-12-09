@@ -81,7 +81,10 @@ export async function runManualTool(args: string[], env: NodeJS.ProcessEnv = pro
          // Exactly one chosen path: explicit authorization-code consent, then existing
          // callback exchange + authenticated GetUser. No alternate refresh path.
          const service=createEbayConnectionService(connections,new EbayClient(config),cipher,config);
-         const url=await service.begin(actor.ownerId,actor.id,"media-discovery");cancel.signal.throwIfAborted();
+         const { armEbayCallbackDiagnostic } = await import("../src/infrastructure/ebay/callbackDiagnostic");
+         const url=await service.begin(actor.ownerId,actor.id,"media-discovery",
+           expiresAt => { armEbayCallbackDiagnostic(env, v["seller-key"]!, expiresAt); });
+         cancel.signal.throwIfAborted();
          const browser=spawn("open",[url],{stdio:"ignore"});await new Promise<void>((resolve,reject)=>{browser.on("error",()=>reject(Error()));browser.on("close",c=>c===0?resolve():reject(Error()));});
          console.log("Opened the single approved Sandbox consent. The local HTTPS app must remain running. No capture was started.");return 0;
         }
