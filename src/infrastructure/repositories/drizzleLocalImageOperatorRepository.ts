@@ -1,8 +1,8 @@
-import { and, eq, sql, type SQL } from "drizzle-orm";
+import { and, eq, isNull, sql, type SQL } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { LocalOperatorError } from "../../application/localImageOperator";
+import { isConsentOnlyActivation, LocalOperatorError } from "../../application/localImageOperator";
 import { EBAY_DISCOVERY_SCOPES, sameEbayScopes, type ConnectedValues } from "../../application/ebayConnection";
 import { mediaSessionHash, realMediaDigest } from "../../application/ebayRealMedia";
 import { ownerIdSchema } from "../../application/owner";
@@ -51,6 +51,23 @@ export class DrizzleLocalImageOperatorRepository {
   async byStateHash(stateHash: string): Promise<LocalImageOperatorActivation | null> {
     return this.protect(async () => { hash.parse(stateHash); const [row] = await this.db.select().from(table).where(eq(table.consentStateHash, stateHash)); return row ?? null; });
   }
+  private async assertReauthorizationNeeded(tx: Transaction, approval: LocalOperatorApproval, stateExpiresAt?: string) {
+    // The connection lock is already held. No private envelope crosses this
+    // query boundary. Do not supersede a live authorization or a usable grant.
+    const check = await tx.execute(sql`WITH t AS MATERIALIZED (SELECT clock_timestamp() AS at)
+      SELECT true AS eligible FROM public.ebay_connections c CROSS JOIN t
+      WHERE c.owner_id=${approval.ownerId} AND c.id=${approval.connectionId}
+        AND c.version=${approval.initialConnectionVersion} AND c.seller_id=${approval.sellerKey}
+        AND c.config_hash=${approval.configHash} AND c.environment='sandbox' AND c.status='connected'
+        AND c.connected_at IS NOT NULL AND c.lease_token IS NULL AND c.lease_until IS NULL
+        AND c.access IS NOT NULL AND isfinite(c.access_expires_at) AND c.access_expires_at<t.at+interval '150 seconds'
+        AND c.refresh IS NOT NULL AND isfinite(c.refresh_expires_at) AND c.refresh_expires_at>t.at
+        AND cardinality(c.scopes)=2 AND c.scopes @> ARRAY['https://api.ebay.com/oauth/api_scope','https://api.ebay.com/oauth/api_scope/sell.inventory']::text[]
+        AND NOT EXISTS(SELECT 1 FROM public.ebay_oauth_states o WHERE o.owner_id=c.owner_id AND o.consumed_at IS NULL AND o.expires_at>t.at)
+        AND (${stateExpiresAt??null}::timestamptz IS NULL OR
+          (${stateExpiresAt??null}::timestamptz>t.at AND ${stateExpiresAt??null}::timestamptz<=${approval.expiresAt}::timestamptz))`);
+    if(check.rows[0]?.eligible!==true)throw new LocalOperatorError("context");
+  }
   async arm(approval: LocalOperatorApproval): Promise<LocalImageOperatorActivation> {
     return this.protect(async () => {
       id.parse(approval.id); ownerIdSchema.parse(approval.ownerId); id.parse(approval.connectionId); id.parse(approval.initialConnectionVersion);
@@ -58,7 +75,8 @@ export class DrizzleLocalImageOperatorRepository {
       z.string().regex(/^[a-f0-9]{40}$/).parse(approval.reviewedHead); z.string().regex(/^[a-f0-9]{40}$/).parse(approval.reviewedTree);
       z.string().min(1).max(1024).regex(/^[ -~]+$/).parse(approval.derivativeRecipe); z.string().min(1).max(1024).regex(/^[ -~]+$/).parse(approval.comparisonRecipe);
       return this.db.transaction(async tx => {
-        await tx.select().from(schema.ebayConnections).where(eq(schema.ebayConnections.ownerId, approval.ownerId)).for("update");
+        await tx.select({id:schema.ebayConnections.id}).from(schema.ebayConnections).where(eq(schema.ebayConnections.ownerId, approval.ownerId)).for("update");
+        if(isConsentOnlyActivation(approval))await this.assertReauthorizationNeeded(tx,approval);
         const [row] = await tx.insert(table).values({ ...approval, createdAt: now, updatedAt: now, reviewDueAt: now, dispositionDueAt: now }).returning();
         return row;
       });
@@ -86,7 +104,8 @@ export class DrizzleLocalImageOperatorRepository {
     if (!changed) throw new LocalOperatorError("conflict"); return changed;
   }
   consentRepository(activation: string, actor: LocalOperatorActor, revision: number): DrizzleEbayConnectionRepository {
-    const operator = { db: this.db, protect: this.protect.bind(this), lock: this.lock.bind(this), update: this.update.bind(this) };
+    const operator = { db: this.db, protect: this.protect.bind(this), lock: this.lock.bind(this), update: this.update.bind(this),
+      assertReauthorizationNeeded:this.assertReauthorizationNeeded.bind(this) };
     return new class extends DrizzleEbayConnectionRepository {
       constructor() { super(operator.db); }
       override async begin(owner: string, sessionHash: string, configHash: string, stateHash: string, _at: string, expiresAt: string, scopes: readonly string[] = EBAY_DISCOVERY_SCOPES) {
@@ -96,6 +115,7 @@ export class DrizzleLocalImageOperatorRepository {
           await operator.db.transaction(async tx => {
             const row = await operator.lock(tx, activation, actor, revision), version = randomUUID();
             if (row.configHash !== configHash || row.phase !== "armed") throw new LocalOperatorError("context");
+            if(isConsentOnlyActivation(row))await operator.assertReauthorizationNeeded(tx,row,expiresAt);
             await operator.update(tx, row, { phase: "consent-pending", sessionHash: mediaSessionHash(owner, actor.id), consentStateHash: stateHash, consentVersion: version, consentStartedAt: now });
             await tx.update(schema.ebayConnections).set({ version, leaseToken: null, leaseUntil: null }).where(eq(schema.ebayConnections.ownerId, owner));
             // Only this owner's old pending states are invalidated. No unrelated
@@ -130,9 +150,26 @@ export class DrizzleLocalImageOperatorRepository {
       return this.update(tx, row, kind === "exchange" ? { exchangeIntentAt: now } : { identityIntentAt: now });
     }));
   }
+  async stopPendingConsentWithoutState(activation: string, actor: LocalOperatorActor) {
+    return this.protect(() => this.db.transaction(async tx => {
+      // lock() takes the same connection lock as OAuth state consumption.
+      // A stateless decline cannot stop an already acknowledged callback,
+      // including the window before it commits its first request intent.
+      const row = await this.lock(tx, activation, actor);
+      if (row.phase !== "consent-pending" || !row.sessionHash || !row.consentStateHash || !row.consentVersion)
+        throw new LocalOperatorError("context");
+      const states = schema.ebayOauthStates;
+      const [pending] = await tx.select({ hash: states.hash }).from(states)
+        .where(and(eq(states.hash, row.consentStateHash), eq(states.ownerId, row.ownerId),
+          eq(states.connectionVersion, row.consentVersion), isNull(states.consumedAt)));
+      if (!pending) throw new LocalOperatorError("context");
+      return this.update(tx, row, { phase: "stopped", stoppedAt: now });
+    }));
+  }
   async beginFixture(activation: string, actor: LocalOperatorActor, revision: number, listingId: string) {
     return this.protect(() => this.db.transaction(async tx => {
       z.uuid().parse(listingId); const row = await this.lock(tx, activation, actor, revision);
+      if(isConsentOnlyActivation(row))throw new LocalOperatorError("context");
       const existing = await tx.select({ id: schema.listings.id }).from(schema.listings).where(eq(schema.listings.id, listingId));
       if (existing.length) throw new LocalOperatorError("context");
       return this.update(tx, row, { phase: "fixture-preparing", listingId, fixtureStartedAt: now });
@@ -181,7 +218,8 @@ export class DrizzleLocalImageOperatorRepository {
   async stop(activation: string, owner: string) {
     return this.protect(() => this.db.transaction(async tx => {
       const [row] = await tx.select().from(table).where(owned(id.parse(activation), ownerIdSchema.parse(owner))).for("update");
-      if (!row) throw new LocalOperatorError("context"); if (row.stoppedAt || row.phase === "cleanup-queued") return row;
+      if (!row) throw new LocalOperatorError("context");
+      if (row.stoppedAt || row.phase === "cleanup-queued" || isConsentOnlyActivation(row)&&row.phase==="connected") return row;
       return this.update(tx, row, { phase: "stopped", stoppedAt: now });
     }));
   }

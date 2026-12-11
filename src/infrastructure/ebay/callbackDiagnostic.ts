@@ -1,8 +1,9 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { localDatabase, LOCAL_ORIGIN } from "../../../scripts/local-session";
 import { EBAY_DISCOVERY_SCOPES, EBAY_OAUTH_STATE_SECONDS, sameEbayScopes } from "../../application/ebayConnection";
 import { BOUND_CALLBACK_EVENTS, UNBOUND_CALLBACK_EVENTS, type EbayCallbackObservation } from "../../application/ebayCallbackObservation";
+import { CONSENT_ONLY_MODE } from "../../application/localImageOperator";
 
 const armName = "armed.json";
 const duration = EBAY_OAUTH_STATE_SECONDS * 1000;
@@ -12,7 +13,9 @@ const maxArmBytes = 128;
 function approval(env: NodeJS.ProcessEnv, browser: boolean) {
   const path = env.STAGE9B_CALLBACK_DIAGNOSTIC_DIR, seller = env.STAGE9B_PREFLIGHT_SELLER_KEY;
   if (!path || !seller || !/^[a-f0-9]{64}$/.test(seller) || env.VERCEL || env.MARKETPLACE_TEST_BUILD ||
-      env.LOCAL_IMAGE_OPERATOR_ID || env.BETTER_AUTH_URL !== LOCAL_ORIGIN || env.EBAY_ENVIRONMENT !== "sandbox" ||
+      (env.LOCAL_IMAGE_OPERATOR_ID && (env.LOCAL_IMAGE_OPERATOR_MODE !== CONSENT_ONLY_MODE ||
+        env.STAGE9B_REAUTHORIZATION_ACTIVATION_ID !== env.LOCAL_IMAGE_OPERATOR_ID)) ||
+      env.BETTER_AUTH_URL !== LOCAL_ORIGIN || env.EBAY_ENVIRONMENT !== "sandbox" ||
       (browser ? env.NODE_ENV !== "development" || env.STAGE9B_PREFLIGHT_HTTPS_LAUNCH !== "1"
         : env.NODE_ENV && env.NODE_ENV !== "development")) return;
   if (!isAbsolute(path) || realpathSync(path) !== path || localDatabase(env).hostname !== "127.0.0.1") return;
@@ -20,6 +23,13 @@ function approval(env: NodeJS.ProcessEnv, browser: boolean) {
   const owner = process.getuid?.();
   if (owner === undefined || !dir.isDirectory() || dir.uid !== owner || (dir.mode & 0o077)) return;
   return { path, seller, owner, dev: dir.dev, ino: dir.ino };
+}
+
+export function canArmBrowserReauthorization(env: NodeJS.ProcessEnv) {
+  try {
+    const target=env.LOCAL_IMAGE_OPERATOR_ID&&env.LOCAL_IMAGE_OPERATOR_MODE===CONSENT_ONLY_MODE&&approval(env,false);
+    return !!target&&readdirSync(target.path).length===0;
+  } catch { return false; }
 }
 
 function live(expiresAt: number, at: number) {
@@ -58,6 +68,7 @@ export function armEbayCallbackDiagnostic(env: NodeJS.ProcessEnv, seller: string
   try {
     const at = now(), expiresAt = Date.parse(expiry), target = approval(env, false);
     if (!target || target.seller !== seller || !live(expiresAt, at)) return false;
+    if(env.LOCAL_IMAGE_OPERATOR_ID&&readdirSync(target.path).length!==0)return false;
     return once(target, armName, { expiresAt });
   } catch { return false; }
 }

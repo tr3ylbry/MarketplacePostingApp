@@ -1,6 +1,16 @@
 import { z } from "zod";
 
 export const LOCAL_IMAGE_OPERATOR_ORIGIN = "https://127.0.0.1:3000";
+export const CONSENT_ONLY_MODE = "reauthorization-only";
+// These immutable recipe bindings expressly authorize no image. They also
+// prevent a consent-only activation from being reopened under the image mode.
+export const CONSENT_ONLY_RECIPES = Object.freeze({
+  derivativeRecipe: "no-derivative:reauthorization-only-v1",
+  comparisonRecipe: "no-comparison:reauthorization-only-v1",
+});
+export const isConsentOnlyActivation = (pins: { derivativeRecipe: string; comparisonRecipe: string }) =>
+  pins.derivativeRecipe === CONSENT_ONLY_RECIPES.derivativeRecipe &&
+  pins.comparisonRecipe === CONSENT_ONLY_RECIPES.comparisonRecipe;
 export const localOperatorAction = z.enum(["consent", "prepare-fixture", "run", "cancel", "cleanup"]);
 export type LocalOperatorAction = z.infer<typeof localOperatorAction>;
 export const localOperatorRequest = z.strictObject({
@@ -18,7 +28,7 @@ export interface LocalOperatorView {
   canCancel: boolean;
   canCleanup: boolean;
   message: string;
-  budget: { exchange: boolean | null; identity: boolean | null; post: boolean | null; get: boolean | null; ceiling: 4 };
+  budget: { exchange: boolean | null; identity: boolean | null; post: boolean | null; get: boolean | null; ceiling: 2 | 4 };
   // Server-produced bounded/redacted JSON, never an arbitrary error or body.
   reportText: string | null;
   retainUntil: string | null;

@@ -15,6 +15,13 @@ const generated=`--max-old-space-size=${memory} --enable-source-maps`;
 const worker={__NEXT_DEV_SERVER:"1",NEXT_PRIVATE_WORKER:"1"};
 it("does not activate without a trusted launch context",()=>{expect(localOperatorContext({NODE_ENV:"test"})).toBeNull();});
 it("accepts only the exact local development context",()=>{expect(localOperatorContext(valid)?.id).toBe(valid.LOCAL_IMAGE_OPERATOR_ID);});
+it("binds reauthorization-only to a sealed activation ID, seller pin, and literal loopback database",()=>{
+ const reauth={...valid,LOCAL_IMAGE_OPERATOR_MODE:"reauthorization-only",STAGE9B_REAUTHORIZATION_ACTIVATION_ID:valid.LOCAL_IMAGE_OPERATOR_ID,STAGE9B_PREFLIGHT_SELLER_KEY:"c".repeat(64)};
+ expect(localOperatorContext(reauth)).toMatchObject({mode:"reauthorization-only",sellerKey:"c".repeat(64)});
+ for(const changed of [{STAGE9B_REAUTHORIZATION_ACTIVATION_ID:"other"},{STAGE9B_PREFLIGHT_SELLER_KEY:undefined},
+   {DATABASE_URL:"postgresql://synthetic@localhost/synthetic_test"},{LOCAL_IMAGE_OPERATOR_MODE:"unreviewed"}])
+  expect(()=>localOperatorContext({...reauth,...changed})).toThrow();
+});
 it("accepts the installed Next development fork's own canonical runtime flags",()=>{
  const {formatNodeOptions}=createRequire(import.meta.url)("next/dist/server/lib/utils");
  const {nodeOptions}=formatNodeOptions({"max-old-space-size":memory,"enable-source-maps":true});
@@ -50,7 +57,7 @@ it("binds the trusted launcher root to the exact source tree and rejects shadows
  const root=await mkdtemp(join(tmpdir(),"marketplace-browser-source-"));
  try {
   git(root,["init","-q"]);
-  for(const p of LOCAL_OPERATOR_REQUIRED_FILES){await mkdir(join(root,p,".."),{recursive:true});await writeFile(join(root,p),p==="package.json"?'{"type":"module"}':p==="scripts/local-image-operator-source.ts"?await readFile(new URL("../../scripts/local-image-operator-source.ts",import.meta.url)):p==="scripts/local-session.ts"?'export const LOCAL_ORIGIN="https://127.0.0.1:3000";export const localDatabase=()=>new URL("postgresql://fake@127.0.0.1/fake_test");':"// synthetic\n");}
+  for(const p of LOCAL_OPERATOR_REQUIRED_FILES){await mkdir(join(root,p,".."),{recursive:true});await writeFile(join(root,p),p==="package.json"?'{"type":"module"}':p==="scripts/local-image-operator-source.ts"?await readFile(new URL("../../scripts/local-image-operator-source.ts",import.meta.url)):p==="scripts/local-session.ts"?'export const LOCAL_ORIGIN="https://127.0.0.1:3000";export const localDatabase=()=>new URL("postgresql://fake@127.0.0.1/fake_test");':p==="src/application/localImageOperator.ts"?'export const CONSENT_ONLY_MODE="reauthorization-only";':"// synthetic\n");}
   await writeFile(join(root,".gitignore"),"*.js\n");git(root,["add","--all"]);git(root,["commit","-qm","synthetic operator"]);
   const head=git(root,["rev-parse","HEAD"]),tree=git(root,["rev-parse","HEAD^{tree}"]);
   const check=(overrides={})=>spawnSync(process.execPath,["--import",loader,"--input-type=module","-e",`import {assertLocalOperatorSource} from ${JSON.stringify(pathToFileURL(join(root,"scripts/local-image-operator-source.ts")).href)};try{assertLocalOperatorSource(${JSON.stringify({id:valid.LOCAL_IMAGE_OPERATOR_ID,head,tree,root,...overrides})});console.log("accepted")}catch{console.log("refused");process.exitCode=1}`],{cwd:root,env:clean,encoding:"utf8",timeout:10000});

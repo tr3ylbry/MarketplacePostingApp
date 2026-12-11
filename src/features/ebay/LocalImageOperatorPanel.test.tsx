@@ -29,6 +29,18 @@ it("renders all server controls inert and makes no passive call before or after 
   expect(screen.getByText(/Maximum-image profile: retrieves only the fresh response’s maxDimensionImageUrl/)).toBeVisible();
 });
 
+it("shows a two-slot reauthorization with only consent and read-only status controls", () => {
+  render(<LocalImageOperatorPanel initialState={state({budget:{exchange:false,identity:false,post:false,get:false,ceiling:2}})} />);
+  expect(screen.getByRole("heading", { name: /Approved reauthorization only/ })).toBeVisible();
+  const authorize=screen.getByRole("button", {name:"Authorize eBay Sandbox"});
+  expect(authorize).toBeDisabled();
+  fireEvent.click(screen.getByRole("checkbox", {name:"I confirm this one approved Sandbox reauthorization."}));
+  expect(authorize).toBeEnabled();
+  expect(screen.queryByRole("button",{name:/image diagnostic|fixture|generated test image|cancel/i})).not.toBeInTheDocument();
+  expect(screen.queryByText("Image creation")).not.toBeInTheDocument();
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
 it("supports keyboard confirmation, posts only the exact action/revision and returns focus to status", async () => {
   const user = userEvent.setup();
   fetchMock.mockResolvedValueOnce(response({ state: settled() }));

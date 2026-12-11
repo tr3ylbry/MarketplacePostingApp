@@ -2,8 +2,11 @@ import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { totalmem } from "node:os";
 import { LOCAL_ORIGIN, localDatabase } from "./local-session";
+import { CONSENT_ONLY_MODE } from "../src/application/localImageOperator";
 
-export interface LocalOperatorActivationContext { id:string;head:string;tree:string;root:string }
+export interface LocalOperatorActivationContext {
+  id:string;head:string;tree:string;root:string;mode?:"image-diagnostic"|typeof CONSENT_ONLY_MODE;sellerKey?:string
+}
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const sha=/^[a-f0-9]{40}$/;
 const unsafeExecutionKeys=["HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","http_proxy","https_proxy","all_proxy","NODE_PATH","NODE_EXTRA_CA_CERTS"];
@@ -36,8 +39,13 @@ export function localOperatorContext(env:NodeJS.ProcessEnv):LocalOperatorActivat
   if(!uuid.test(id)||!sha.test(head??"")||!sha.test(tree??"")||!root||env.NODE_ENV!=="development"||
     env.BETTER_AUTH_URL!==LOCAL_ORIGIN||env.EBAY_ENVIRONMENT!=="sandbox"||env.VERCEL_BLOB_RETRIES!=="0"||
     unsafeExecutionEnvironment(env)||!reviewedNextWorkerOptions(env))throw Error("Local operator disabled.");
-  localDatabase(env);
-  return {id,head:head!,tree:tree!,root};
+  const mode=env.LOCAL_IMAGE_OPERATOR_MODE??"image-diagnostic";
+  if(mode!=="image-diagnostic"&&mode!==CONSENT_ONLY_MODE)throw Error("Local operator disabled.");
+  const database=localDatabase(env);
+  if(mode===CONSENT_ONLY_MODE&&(env.STAGE9B_REAUTHORIZATION_ACTIVATION_ID!==id||
+    !/^[a-f0-9]{64}$/.test(env.STAGE9B_PREFLIGHT_SELLER_KEY??"")||database.hostname!=="127.0.0.1"))throw Error("Local operator disabled.");
+  return {id,head:head!,tree:tree!,root,mode,
+    ...(mode===CONSENT_ONLY_MODE?{sellerKey:env.STAGE9B_PREFLIGHT_SELLER_KEY}:{})};
 }
 
 export function assertLocalOperatorSource(context:LocalOperatorActivationContext) {

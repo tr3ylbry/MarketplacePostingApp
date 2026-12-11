@@ -1,5 +1,8 @@
 # Local browser image diagnostic
 
+For separately approved browser-led consent without an image allowance, see
+[same-tab Sandbox reauthorization only](ebay-browser-reauthorization.md).
+
 This opt-in local operator replaces the cookie-copy procedure for a **separately approved** diagnostic. Ordinary application requests carry the existing Secure/HttpOnly/SameSite=Lax Better Auth cookie. The assistant never reads, exports or pastes it. The manual tools remain available; their handoff rules still apply when explicitly chosen.
 
 Implementation, a merge, a launcher flag or synthetic evidence does not authorize a live experiment. The original capture and later DNS-refused diagnostic remain unknown/unassociated, permanently fenced, with their historical budgets exhausted. Normal EPS transport, usable-media admission and Inventory writes remain disabled.
