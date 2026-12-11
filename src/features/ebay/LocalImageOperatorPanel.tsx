@@ -14,10 +14,11 @@ const viewSchema = z.strictObject({
   revision: z.number().int().min(0).max(2_147_483_646),
   canConsent: z.boolean(), canPrepare: z.boolean(), canRun: z.boolean(), canCancel: z.boolean(), canCleanup: z.boolean(),
   message: z.string().max(500),
-  budget: z.strictObject({ exchange: flag, identity: flag, post: flag, get: flag, ceiling: z.literal(4) }),
+  budget: z.strictObject({ exchange: flag, identity: flag, post: flag, get: flag, ceiling: z.union([z.literal(2), z.literal(4)]) }),
   reportText: z.string().max(16_384).nullable(), retainUntil: z.string().max(100).nullable(), cleanupNotBefore: z.string().max(100).nullable(),
   associated: z.literal(false),
-});
+}).refine(view => view.budget.ceiling === 4 || (!view.canPrepare && !view.canRun && !view.canCancel && !view.canCleanup &&
+  view.budget.post === false && view.budget.get === false));
 const responseSchema = z.strictObject({ state: viewSchema, authorizationUrl: z.string().max(4_096).optional() });
 
 export function isSandboxAuthorizationUrl(raw: string) {
@@ -88,6 +89,7 @@ export function LocalImageOperatorPanel({ initialState }: { initialState: LocalO
     if (focusStatus.current) { focusStatus.current = false; statusElement.current?.focus(); }
   }, [state, error]);
   const applyState = useCallback((next: LocalOperatorView) => {
+    if (next.budget.ceiling !== current.current.budget.ceiling) throw new Error();
     if (!mounted.current || next.revision < current.current.revision) return;
     current.current = next; setState(next);
   }, []);
@@ -133,7 +135,8 @@ export function LocalImageOperatorPanel({ initialState }: { initialState: LocalO
     const view = current.current;
     const allowed = { consent: view.canConsent, "prepare-fixture": view.canPrepare, run: view.canRun, cancel: view.canCancel, cleanup: view.canCleanup }[action];
     const positiveAction = action === "consent" || action === "prepare-fixture" || action === "run";
-    if (!hydrated || !confirmed || !allowed || statusUnverified || positiveAction && (view.phase === "unknown" || actionUncertain) ||
+    if (!hydrated || !confirmed || !allowed || view.budget.ceiling === 2 && action !== "consent" ||
+      statusUnverified || positiveAction && (view.phase === "unknown" || actionUncertain) ||
       action === "cancel" && cancellingRef.current || action !== "cancel" && (pendingRef.current || cancellingRef.current)) return;
     if (action === "cancel") { cancellingRef.current = true; setCancelling(true); }
     else { pendingRef.current = action; setPending(action); }
@@ -170,33 +173,39 @@ export function LocalImageOperatorPanel({ initialState }: { initialState: LocalO
   }
 
   const unknown = state.phase === "unknown", busy = pending !== null || cancelling;
+  const consentOnly = state.budget.ceiling === 2;
   const actionDisabled = !hydrated || !confirmed || statusUnverified || unknown || pending !== null || cancelling || actionUncertain;
   return <section className="panel" aria-labelledby="local-image-operator-title" aria-busy={busy}>
-    <h2 id="local-image-operator-title">Approved image diagnostic — SANDBOX</h2>
-    <p>Local development only. This single diagnostic uses a generated test image. It does not publish a listing or create usable media.</p>
-    <p>Maximum-image profile: retrieves only the fresh response’s maxDimensionImageUrl. There is no primary-image fallback. The exact 500×600 check remains required.</p>
+    <h2 id="local-image-operator-title">{consentOnly ? "Approved reauthorization only — SANDBOX" : "Approved image diagnostic — SANDBOX"}</h2>
+    {consentOnly ? <p>Authorize from this tab and return here in the same browser session. No refresh, fixture, or image operation is included.</p> : <>
+      <p>Local development only. This single diagnostic uses a generated test image. It does not publish a listing or create usable media.</p>
+      <p>Maximum-image profile: retrieves only the fresh response’s maxDimensionImageUrl. There is no primary-image fallback. The exact 500×600 check remains required.</p>
+    </>}
     <p ref={statusElement} tabIndex={-1} role="status">{phaseLabels[state.phase]}. {state.message}</p>
-    <p>The four-slot limit includes failed and uncertain requests. Consumed slots cannot be reused; there is no refresh, retry or alternate image.</p>
+    <p>{consentOnly ? "The two-slot limit includes failed and uncertain requests. There is no refresh or retry." :
+      "The four-slot limit includes failed and uncertain requests. Consumed slots cannot be reused; there is no refresh, retry or alternate image."}</p>
     <dl aria-label="Request allowance">
       <dt>Authorization-code exchange</dt><dd>{budgetLabel(state.budget.exchange)}</dd>
       <dt>Seller identity check</dt><dd>{budgetLabel(state.budget.identity)}</dd>
-      <dt>Image creation</dt><dd>{budgetLabel(state.budget.post)}</dd>
-      <dt>Anonymous image retrieval</dt><dd>{budgetLabel(state.budget.get)}</dd>
+      {!consentOnly && <><dt>Image creation</dt><dd>{budgetLabel(state.budget.post)}</dd>
+        <dt>Anonymous image retrieval</dt><dd>{budgetLabel(state.budget.get)}</dd></>}
     </dl>
-    <label><input type="checkbox" checked={confirmed} disabled={!hydrated || cancelling || unknown && !state.canCancel && !state.canCleanup} onChange={event => setConfirmed(event.target.checked)} /> I confirm the next action is within this approved single Sandbox diagnostic.</label>
+    <label><input type="checkbox" checked={confirmed} disabled={!hydrated || cancelling || unknown && !state.canCancel && !state.canCleanup} onChange={event => setConfirmed(event.target.checked)} /> {consentOnly ?
+      "I confirm this one approved Sandbox reauthorization." : "I confirm the next action is within this approved single Sandbox diagnostic."}</label>
     <div>
       <button disabled={actionDisabled || !state.canConsent} onClick={() => void perform("consent")}>{actionLabels.consent}</button>{" "}
-      <button disabled={actionDisabled || !state.canPrepare} onClick={() => void perform("prepare-fixture")}>{actionLabels["prepare-fixture"]}</button>{" "}
+      {!consentOnly && <><button disabled={actionDisabled || !state.canPrepare} onClick={() => void perform("prepare-fixture")}>{actionLabels["prepare-fixture"]}</button>{" "}
       <button disabled={actionDisabled || !state.canRun} onClick={() => void perform("run")}>{pending === "run" ? "Starting the diagnostic…" : actionLabels.run}</button>{" "}
       <button className="secondary-button" disabled={!hydrated || !confirmed || statusUnverified || !state.canCancel || cancelling} onClick={() => void perform("cancel")}>{cancelling ? "Requesting cancellation…" : actionLabels.cancel}</button>{" "}
-      <button className="secondary-button" disabled={!hydrated || !confirmed || statusUnverified || pending !== null || cancelling || !state.canCleanup} onClick={() => void perform("cleanup")}>{actionLabels.cleanup}</button>{" "}
+      <button className="secondary-button" disabled={!hydrated || !confirmed || statusUnverified || pending !== null || cancelling || !state.canCleanup} onClick={() => void perform("cleanup")}>{actionLabels.cleanup}</button>{" "}</>}
       <button className="secondary-button" disabled={!hydrated || refreshing} onClick={() => void refresh()}>Refresh status</button>
     </div>
     {pending ? <p role="status">{actionLabels[pending]} requested. Wait for the recorded outcome; do not submit it again.</p> : null}
     {error ? <p role="alert">{error}</p> : null}
     {state.retainUntil ? <p>Private source retained until {state.retainUntil}. Cleanup cannot shorten that deadline.</p> : null}
     {state.cleanupNotBefore ? <p>Private object cleanup queued no earlier than {state.cleanupNotBefore}. Physical deletion and remote erasure are not confirmed.</p> : null}
-    <p>Every result remains unknown and unassociated. Normal photo transfer, usable-media admission and Inventory writes remain unavailable. Cancellation is not proof of settlement.</p>
+    <p>{consentOnly ? "Reauthorization does not enable normal photo transfer, usable-media admission, or Inventory writes." :
+      "Every result remains unknown and unassociated. Normal photo transfer, usable-media admission and Inventory writes remain unavailable. Cancellation is not proof of settlement."}</p>
     {state.reportText ? <details><summary>Sanitized diagnostic report</summary><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{state.reportText}</pre></details> : null}
   </section>;
 }

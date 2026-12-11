@@ -12,6 +12,8 @@ import { disposableVerificationDatabase } from "../../test/disposableVerificatio
 import { DrizzleLocalImageOperatorRepository } from "../repositories/drizzleLocalImageOperatorRepository";
 import { PHOTO_RECIPE } from "../storage/photoDerivative/transformPhoto";
 import { IMAGE_COMPARISON_RECIPE } from "../storage/diagnosticImageDecode";
+import { CONSENT_ONLY_MODE, CONSENT_ONLY_RECIPES } from "../../application/localImageOperator";
+import { EBAY_DISCOVERY_SCOPES } from "../../application/ebayConnection";
 import { ebayConfig } from "./config";
 import * as schema from "../db/schema";
 
@@ -40,10 +42,11 @@ function commonParent(a: string, b: string) {
   return parent;
 }
 type WireResult = { status: number; headers: Record<string, string | string[] | undefined>; text: string };
-function localGet(ca: Buffer, path: string, cookie?: string): Promise<WireResult> {
+function localGet(ca: Buffer, path: string, cookie?: string, action?: {action:string;revision:number;confirmed:true}): Promise<WireResult> {
   return new Promise((resolve, reject) => {
-    const req = request(origin + path, { ca, rejectUnauthorized: true, agent: false, timeout: 5_000,
-      headers: { accept: "application/json", ...(cookie ? { cookie } : {}) } }, response => {
+    const req = request(origin + path, { ca, rejectUnauthorized: true, agent: false, timeout: 5_000, method:action?"POST":"GET",
+      headers: { accept: "application/json", ...(cookie ? { cookie } : {}),
+        ...(action?{origin,"sec-fetch-site":"same-origin","content-type":"application/json"}:{}) } }, response => {
       const chunks: Buffer[] = []; let size = 0;
       response.on("data", chunk => { size += chunk.length; if (size > 32_768) req.destroy(new Error("Bounded local response exceeded.")); else chunks.push(Buffer.from(chunk)); });
       response.once("end", () => resolve({ status: response.statusCode ?? 0, headers: response.headers, text: Buffer.concat(chunks).toString("utf8") }));
@@ -51,7 +54,7 @@ function localGet(ca: Buffer, path: string, cookie?: string): Promise<WireResult
     });
     req.once("timeout", () => req.destroy(new Error("Synthetic local request deadline.")));
     req.once("error", () => reject(new Error("Synthetic loopback TLS request unavailable.")));
-    req.end();
+    req.end(action?JSON.stringify(action):undefined);
   });
 }
 async function stopOwnedChild(child: ChildProcess | undefined, settled: Promise<void> | undefined) {
@@ -119,7 +122,8 @@ async function syntheticSource(root: string, dependencies: string) {
   return { head: git(root, ["rev-parse", "HEAD"]), tree: git(root, ["rev-parse", "HEAD^{tree}"]) };
 }
 
-it("serves the real Next dev-fork operator as 401 without a session and armed/200 with a genuine signed session, with no writes or provider construction", async () => {
+it.each(["image-diagnostic",CONSENT_ONLY_MODE])("serves the signed %s browser operator without a real provider", async mode => {
+  const consentOnly=mode===CONSENT_ONLY_MODE;
   if (process.versions.node.split(".")[0] !== "24") throw new Error("Node 24 is required.");
   await requireFreePort();
   let isolated: Awaited<ReturnType<typeof disposableVerificationDatabase>> | undefined, temporary: string | undefined;
@@ -135,20 +139,28 @@ it("serves the real Next dev-fork operator as 401 without a session and armed/20
     { env: cleanEnvironment(), timeout: 15_000, maxBuffer: 65_536, stdio: ["ignore", "pipe", "pipe"] });
     await chmod(key, 0o600); const ca = await readFile(certificate); expect(new X509Certificate(ca).checkIP("127.0.0.1")).toBe("127.0.0.1");
     const pins = await syntheticSource(root, await realpath(resolve(sourceRoot, "node_modules"))), id = randomUUID();
+    const seller = createHash("sha256").update(randomUUID()).digest("hex"), observation = join(temporary,"callback-observation");
+    await mkdir(observation,{mode:0o700});
     const env: NodeJS.ProcessEnv = { ...cleanEnvironment(), DATABASE_URL: isolated.pool.options.connectionString!, BETTER_AUTH_URL: origin,
       BETTER_AUTH_SECRET: randomBytes(32).toString("hex"), GITHUB_CLIENT_ID: "synthetic-client", GITHUB_CLIENT_SECRET: "synthetic-secret",
       EBAY_ENVIRONMENT: "sandbox", EBAY_SANDBOX_CLIENT_ID: "synthetic-client", EBAY_SANDBOX_CLIENT_SECRET: "synthetic-secret", EBAY_SANDBOX_RUNAME: "synthetic-runame",
       VERCEL_BLOB_RETRIES: "0", LOCAL_IMAGE_OPERATOR_ID: id, LOCAL_IMAGE_OPERATOR_HEAD: pins.head, LOCAL_IMAGE_OPERATOR_TREE: pins.tree, LOCAL_IMAGE_OPERATOR_ROOT: root,
-      SYNTHETIC_NEXT_PROVIDER_MARKER: join(temporary, "provider-attempts") };
+      SYNTHETIC_NEXT_PROVIDER_MARKER: join(temporary, "provider-attempts"),
+      ...(consentOnly?{LOCAL_IMAGE_OPERATOR_MODE:CONSENT_ONLY_MODE,STAGE9B_REAUTHORIZATION_ACTIVATION_ID:id,
+        STAGE9B_PREFLIGHT_SELLER_KEY:seller,STAGE9B_CALLBACK_DIAGNOSTIC_DIR:observation,STAGE9B_PREFLIGHT_HTTPS_LAUNCH:"1",
+        EBAY_CREDENTIAL_ENCRYPTION_KEY:randomBytes(32).toString("hex")}:{}) };
     const auth = betterAuth({ ...authOptions(isolated.db, env), plugins: [testUtils()] }), test = (await auth.$context).test;
     const user = await test.saveUser(test.createUser()), login = await test.login({ userId: user.id }), cookie = login.headers.get("cookie")!;
     expect(cookie.startsWith("__Secure-better-auth.session_token=")).toBe(true);
-    const connectionId = randomUUID(), version = randomUUID(), seller = createHash("sha256").update(randomUUID()).digest("hex"), configHash = ebayConfig(env).fingerprint;
+    const connectionId = randomUUID(), version = randomUUID(), configHash = ebayConfig(env).fingerprint;
     const envelope = { ciphertext: "synthetic", iv: "synthetic", tag: "synthetic", keyVersion: 1 as const }, future = new Date(Date.now() + 3_600_000).toISOString();
     await isolated.db.insert(schema.ebayConnections).values({ id: connectionId, version, ownerId: user.id, configHash, status: "connected", sellerId: seller, sellerLabel: "Synthetic seller",
-      access: envelope, refresh: envelope, accessExpiresAt: future, refreshExpiresAt: future, connectedAt: new Date().toISOString(), scopes: ["https://api.ebay.com/oauth/api_scope"] });
-    await new DrizzleLocalImageOperatorRepository(isolated.db).arm({ id, ownerId: user.id, connectionId, initialConnectionVersion: version, sellerKey: seller, configHash,
-      reviewedHead: pins.head, reviewedTree: pins.tree, derivativeRecipe: PHOTO_RECIPE, comparisonRecipe: IMAGE_COMPARISON_RECIPE, expiresAt: future });
+      access: envelope, refresh: envelope, accessExpiresAt: consentOnly?new Date(Date.now()-60_000).toISOString():future,
+      refreshExpiresAt: future, connectedAt: new Date().toISOString(), scopes: consentOnly?[...EBAY_DISCOVERY_SCOPES]:["https://api.ebay.com/oauth/api_scope"] });
+    const repository=new DrizzleLocalImageOperatorRepository(isolated.db);
+    await repository.arm({ id, ownerId: user.id, connectionId, initialConnectionVersion: version, sellerKey: seller, configHash,
+      reviewedHead: pins.head, reviewedTree: pins.tree,
+      ...(consentOnly?CONSENT_ONLY_RECIPES:{derivativeRecipe:PHOTO_RECIPE,comparisonRecipe:IMAGE_COMPARISON_RECIPE}),expiresAt: future });
     const before = await databaseSnapshot(isolated.pool);
     const args = ["node_modules/next/dist/bin/next", "dev", "--hostname", "127.0.0.1", "--port", "3000", "--experimental-https", "--experimental-https-key", key, "--experimental-https-cert", certificate];
     child = spawn(process.execPath, args, { cwd: root, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -166,9 +178,23 @@ it("serves the real Next dev-fork operator as 401 without a session and armed/20
     const unsigned = await localGet(ca, endpoint); expect(unsigned.status).toBe(401); expect(unsigned.headers["set-cookie"]).toBeUndefined();
     const authenticated = await localGet(ca, endpoint, cookie);
     expect(authenticated.status).toBe(200); expect(authenticated.headers["set-cookie"]).toBeUndefined();
-    expect(JSON.parse(authenticated.text)).toMatchObject({ state: { phase: "armed", revision: 0, canConsent: true, associated: false, budget: { exchange: false, identity: false, post: false, get: false, ceiling: 4 } } });
+    expect(JSON.parse(authenticated.text)).toMatchObject({ state: { phase: "armed", revision: 0, canConsent: true, associated: false,
+      budget: { exchange: false, identity: false, post: false, get: false, ceiling: consentOnly?2:4 } } });
     expect(authenticated.text).not.toContain(user.id); expect(authenticated.text).not.toContain(login.session.id); expect(authenticated.text).not.toContain(seller);
     expect(await databaseSnapshot(isolated.pool)).toEqual(before);
+    if(consentOnly){
+      const started=await localGet(ca,endpoint,cookie,{action:"consent",revision:0,confirmed:true});
+      expect(started.status).toBe(200);
+      const {authorizationUrl,state}=JSON.parse(started.text), url=new URL(authorizationUrl);
+      expect(url.origin+url.pathname).toBe("https://auth.sandbox.ebay.com/oauth2/authorize");
+      expect(url.searchParams.get("scope")).toBe(EBAY_DISCOVERY_SCOPES.join(" "));
+      expect(state).toMatchObject({phase:"consent-pending",revision:1,canConsent:false,canPrepare:false,canRun:false,budget:{ceiling:2}});
+      const active=await repository.activation(id,user.id);
+      expect(active).toMatchObject({phase:"consent-pending",exchangeIntentAt:null,identityIntentAt:null,fixtureStartedAt:null});
+      expect(JSON.parse(await readFile(join(observation,"armed.json"),"utf8"))).toEqual({expiresAt:expect.any(Number)});
+      expect((await localGet(ca,endpoint,cookie,{action:"consent",revision:0,confirmed:true})).status).toBe(409);
+      expect((await localGet(ca,endpoint,cookie,{action:"prepare-fixture",revision:1,confirmed:true})).status).toBe(409);
+    }
     await expect(access(env.SYNTHETIC_NEXT_PROVIDER_MARKER!)).rejects.toMatchObject({ code: "ENOENT" });
     expect(git(root, ["status", "--porcelain", "--untracked-files=no"])).toBe("");
   } finally {

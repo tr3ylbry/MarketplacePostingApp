@@ -4,7 +4,7 @@ import type { LocalImageOperatorActivation } from "../infrastructure/repositorie
 import type { LocalOperatorActor } from "../application/localImageOperatorHttp";
 import type { EbayConnection, ConnectedValues } from "../application/ebayConnection";
 import { EBAY_DISCOVERY_SCOPES } from "../application/ebayConnection";
-import { LocalOperatorError } from "../application/localImageOperator";
+import { CONSENT_ONLY_MODE, CONSENT_ONLY_RECIPES, LocalOperatorError } from "../application/localImageOperator";
 import { mediaSessionHash } from "../application/ebayRealMedia";
 import { localImageOperatorApi, localImageOperatorCallback } from "../../scripts/local-image-operator-runtime";
 import type { LocalOperatorRegistry } from "../application/localImageOperatorRegistry";
@@ -16,7 +16,8 @@ const mock = vi.hoisted(() => ({
   db: { execute: vi.fn(async () => ({ rows: [{ name: "local_image_operator_activations" }] })) },
   ordinaryDatabase: vi.fn(), openPool: vi.fn(), reader: vi.fn(), closeReader: vi.fn(async () => {}), source: vi.fn(), journal: vi.fn(async () => {}),
   constructClient: vi.fn(), exchange: vi.fn(), identity: vi.fn(), refresh: vi.fn(), cipher: vi.fn(),
-  run: vi.fn(), maximumRun: vi.fn(), fixture: vi.fn(), methods: {} as Record<string, ReturnType<typeof vi.fn<(...args: unknown[]) => unknown>>>,
+  run: vi.fn(), maximumRun: vi.fn(), fixture: vi.fn(), armObservation: vi.fn(),
+  mode: undefined as "reauthorization-only" | undefined, methods: {} as Record<string, ReturnType<typeof vi.fn<(...args: unknown[]) => unknown>>>,
   context: { id: "00000000-0000-4000-8000-000000000001", head: "a".repeat(40), tree: "b".repeat(40), root: "/synthetic-reviewed-root" },
 }));
 vi.mock("dotenv", () => { throw Error("Private configuration forbidden"); });
@@ -29,7 +30,7 @@ vi.mock("../../scripts/local-session", () => ({ LOCAL_ORIGIN: "https://127.0.0.1
   openLocalSessionReader: () => ({ sessionFromHeaders: mock.reader, close: mock.closeReader }),
 }));
 vi.mock("../../scripts/local-image-operator-source", () => ({
-  localOperatorContext: () => mock.enabled ? mock.context : null,
+  localOperatorContext: () => mock.enabled ? { ...mock.context, mode: mock.mode, sellerKey: "d".repeat(64) } : null,
   assertLocalOperatorSource: () => { mock.source(); if (!mock.sourceValid) throw new LocalOperatorError("context"); },
 }));
 vi.mock("../../scripts/image-verification-context", () => ({ assertVerificationJournal: mock.journal }));
@@ -38,6 +39,7 @@ vi.mock("../../scripts/local-image-operator-fixture", () => ({ createLocalOperat
 vi.mock("../infrastructure/storage/photoDerivative/transformPhoto", () => ({ PHOTO_RECIPE: "synthetic-derivative-v1" }));
 vi.mock("../infrastructure/storage/diagnosticImageDecode", () => ({ IMAGE_COMPARISON_RECIPE: "synthetic-comparison-v1" }));
 vi.mock("../infrastructure/ebay/config", () => ({ ebayConfig: () => ({ clientId: "synthetic-app", clientSecret: "synthetic-secret", ruName: "synthetic-runame", origin: "https://127.0.0.1:3000", fingerprint: "c".repeat(64) }) }));
+vi.mock("../infrastructure/ebay/callbackDiagnostic", () => ({ armEbayCallbackDiagnostic: mock.armObservation }));
 vi.mock("../infrastructure/ebay/ebayClient", () => ({ EbayClient: class {
   constructor() { mock.constructClient(); }
   exchange(...args: unknown[]) { return mock.exchange(...args); }
@@ -84,6 +86,8 @@ async function completion(kind: "fixture" | "run") { await registry().get(mock.c
 beforeEach(() => {
   vi.clearAllMocks(); vi.stubGlobal("fetch", vi.fn(() => { throw Error("External networking forbidden"); }));
   delete globals[registryKey]; mock.enabled = true; mock.sourceValid = true; mock.consumed = false; mock.retention = null; mock.events = [];
+  mock.mode=undefined;
+  mock.armObservation.mockReset().mockImplementation(() => { mock.events.push("observation-arm"); return true; });
   mock.actor = { ownerId: "owner-synthetic", id: "session-synthetic", expiresAt: future() };
   mock.row = { id: mock.context.id, ownerId: mock.actor.ownerId, reviewedHead: mock.context.head, reviewedTree: mock.context.tree, configHash: "c".repeat(64), sellerKey: "d".repeat(64), connectionId: "connection-synthetic", initialConnectionVersion: "initial-version", derivativeRecipe: "synthetic-derivative-v1", comparisonRecipe: "synthetic-comparison-v1", phase: "armed", revision: 0,
     expiresAt: future(), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), reviewDueAt: future(), dispositionDueAt: future(), sessionHash: null, consentStateHash: null, consentVersion: null, connectedVersion: null, consentStartedAt: null, exchangeIntentAt: null, identityIntentAt: null, fixtureStartedAt: null, listingId: null, imageId: null, listingVersion: null, sourceDigest: null, derivativeDigest: null, runStartedAt: null, runnerId: null, cancelRequestedAt: null, settledAt: null, stoppedAt: null, cleanupStartedAt: null, cleanupSessionHash: null, cleanupNotBefore: null };
@@ -155,6 +159,65 @@ it("uses normal consent generation with exact reviewed scopes and one durable be
   expect(result.state).toMatchObject({ phase: "consent-pending", budget: { exchange: false, identity: false } });
   expect(mock.constructClient).not.toHaveBeenCalled(); expect(mock.exchange).not.toHaveBeenCalled(); expect(mock.identity).not.toHaveBeenCalled();
   expect((await localImageOperatorApi(request("consent", 0), env)).status).toBe(409); expect(mock.events).toEqual(["consent-commit"]);
+});
+function reauthorizationOnly() {
+  mock.mode=CONSENT_ONLY_MODE;
+  Object.assign(mock.row!,CONSENT_ONLY_RECIPES);
+  return {...env,LOCAL_IMAGE_OPERATOR_MODE:CONSENT_ONLY_MODE,STAGE9B_PREFLIGHT_HTTPS_LAUNCH:"1"};
+}
+it("arms a single consent-only same-tab request without constructing an eBay client", async () => {
+  const settings=reauthorizationOnly();
+  const response=await localImageOperatorApi(request("consent"),settings);
+  expect(response.status).toBe(200);
+  const result=await response.json();
+  expect(new URL(result.authorizationUrl).searchParams.get("scope")).toBe(EBAY_DISCOVERY_SCOPES.join(" "));
+  expect(result.state).toMatchObject({phase:"consent-pending",budget:{ceiling:2,exchange:false,identity:false,post:false,get:false}});
+  expect(mock.events).toEqual(["consent-commit","observation-arm"]);
+  expect(mock.constructClient).not.toHaveBeenCalled();
+  expect((await localImageOperatorApi(request("consent",0),settings)).status).toBe(409);
+  expect(mock.armObservation).toHaveBeenCalledOnce();
+});
+it("withholds the URL and stops the consumed start if callback evidence cannot arm", async () => {
+  const settings=reauthorizationOnly(); mock.armObservation.mockReturnValueOnce(false);
+  const response=await localImageOperatorApi(request("consent"),settings);
+  expect(response.status).toBe(503);
+  expect(await response.json()).not.toHaveProperty("authorizationUrl");
+  expect(mock.row!.phase).toBe("stopped");
+  expect(mock.row!.consentStartedAt).not.toBeNull();
+  expect(mock.constructClient).not.toHaveBeenCalled();
+  expect((await localImageOperatorApi(request("consent",0),settings)).status).toBe(409);
+});
+it("binds the reauthorization-only mode and pinned seller to the durable row and HTTPS launcher", async () => {
+  const settings=reauthorizationOnly();
+  expect((await localImageOperatorApi(request(),{...settings,STAGE9B_PREFLIGHT_HTTPS_LAUNCH:undefined})).status).toBe(404);
+  mock.row!.sellerKey="f".repeat(64);
+  expect((await localImageOperatorApi(request("consent"),settings)).status).toBe(409);
+  mock.row!.sellerKey="d".repeat(64);
+  mock.mode=undefined;
+  expect((await localImageOperatorApi(request("consent"),env)).status).toBe(409);
+  expect(mock.methods.consentRepository).not.toHaveBeenCalled();
+});
+it("never exposes or dispatches media, cancellation, or cleanup after consent-only save", async () => {
+  const settings=reauthorizationOnly(); pending();
+  const response=await localImageOperatorCallback(callback(),"callback",settings);
+  expect(response?.status).toBe(303);
+  expect(mock.row!.phase).toBe("connected");
+  expect(mock.events).toEqual(["state-consume","exchange-commit","exchange-call","identity-commit","identity-call","credentials-connect"]);
+  expect((await localImageOperatorCallback(callback(),"callback",settings))?.status).toBe(409);
+  expect(mock.methods.stop).not.toHaveBeenCalled();
+  expect(mock.exchange).toHaveBeenCalledOnce(); expect(mock.identity).toHaveBeenCalledOnce();
+  const current=await (await localImageOperatorApi(request(),settings)).json();
+  expect(current.state).toMatchObject({canPrepare:false,canRun:false,canCancel:false,canCleanup:false,budget:{ceiling:2,exchange:true,identity:true}});
+  for(const action of ["prepare-fixture","run","cancel","cleanup"])
+    expect((await localImageOperatorApi(request(action),settings)).status).toBe(409);
+  expect(mock.methods.beginFixture).not.toHaveBeenCalled(); expect(mock.methods.claimRun).not.toHaveBeenCalled();
+  expect(mock.methods.beginCleanup).not.toHaveBeenCalled(); expect(mock.maximumRun).not.toHaveBeenCalled();
+});
+it("does not fall back to ordinary OAuth for unrelated state during consent-only execution", async () => {
+  const settings=reauthorizationOnly(); pending();
+  const response=await localImageOperatorCallback(callback(`state=${"q".repeat(43)}&code=synthetic-code`),"callback",settings);
+  expect(response?.status).toBe(409); expect(mock.constructClient).not.toHaveBeenCalled();
+  expect(mock.consumed).toBe(false);
 });
 it("commits fixture allowance before asynchronous preparation and refuses a second start", async () => {
   mock.row!.phase = "connected"; const waiting = deferred<{ imageId: string; listingVersion: string }>();

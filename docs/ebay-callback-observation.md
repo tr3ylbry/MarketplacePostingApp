@@ -1,5 +1,10 @@
 # Redacted eBay callback observation
 
+The [same-tab reauthorization-only operator](ebay-browser-reauthorization.md)
+also uses this recorder under its own sealed activation and two-request
+ceiling. Unlike the older manual handoff below, it returns no browser URL if
+arming fails after the state commit. Its durable activation stays consumed.
+
 This opt-in records a single local media-consent callback investigation. It does not start the app, authorize consent, change callback responses, relax authentication or add any provider requests. It never enables capture, real media admission or Inventory writes. Do not use it without separate approval for a fresh exact-reviewed consent attempt.
 
 ## Scope and arming

@@ -10,11 +10,12 @@ import { EbayClient } from "../src/infrastructure/ebay/ebayClient";
 import { ebayConfig } from "../src/infrastructure/ebay/config";
 import { EbayTokenCipher } from "../src/infrastructure/ebay/tokenCipher";
 import { createLocalOperatorRegistry, type LocalOperatorRegistry } from "../src/application/localImageOperatorRegistry";
-import { LocalOperatorError, type LocalOperatorView } from "../src/application/localImageOperator";
+import { CONSENT_ONLY_MODE, isConsentOnlyActivation, LocalOperatorError, type LocalOperatorView } from "../src/application/localImageOperator";
 import { mediaSessionHash } from "../src/application/ebayRealMedia";
 import { handleLocalOperatorRequest, rejectLocalOperatorCallback, type LocalOperatorActor, localOperatorHeaders } from "../src/application/localImageOperatorHttp";
 import { handleEbayCallback } from "../src/application/ebayCallback";
 import { observeUnbound, type EbayCallbackObservation } from "../src/application/ebayCallbackObservation";
+import { armEbayCallbackDiagnostic } from "../src/infrastructure/ebay/callbackDiagnostic";
 import { openLocalDatabasePool, openLocalSessionReader, localDatabase, LOCAL_ORIGIN } from "./local-session";
 import { assertLocalOperatorSource, localOperatorContext, type LocalOperatorActivationContext } from "./local-image-operator-source";
 import { assertVerificationJournal } from "./image-verification-context";
@@ -30,10 +31,16 @@ const globalRegistry=globalThis as typeof globalThis & {[registryKey]?:LocalOper
 const registry=()=>globalRegistry[registryKey]??=createLocalOperatorRegistry();
 const databaseName=(env:NodeJS.ProcessEnv)=>decodeURIComponent(localDatabase(env).pathname.slice(1));
 function context(env:NodeJS.ProcessEnv) {
-  const c=localOperatorContext(env);if(!c)throw new LocalOperatorError("disabled");assertLocalOperatorSource(c);return c;
+  const c=localOperatorContext(env);
+  if(!c||c.mode===CONSENT_ONLY_MODE&&env.STAGE9B_PREFLIGHT_HTTPS_LAUNCH!=="1")throw new LocalOperatorError("disabled");
+  assertLocalOperatorSource(c);return c;
 }
 function match(row:LocalImageOperatorActivation|null,c:LocalOperatorActivationContext) {
-  if(!row||row.id!==c.id||row.reviewedHead!==c.head||row.reviewedTree!==c.tree||row.derivativeRecipe!==PHOTO_RECIPE||row.comparisonRecipe!==IMAGE_COMPARISON_RECIPE)throw new LocalOperatorError("context");
+  if(!row||row.id!==c.id||row.reviewedHead!==c.head||row.reviewedTree!==c.tree)throw new LocalOperatorError("context");
+  const allowed=c.mode===CONSENT_ONLY_MODE
+    ? isConsentOnlyActivation(row)&&row.sellerKey===c.sellerKey
+    : row.derivativeRecipe===PHOTO_RECIPE&&row.comparisonRecipe===IMAGE_COMPARISON_RECIPE;
+  if(!allowed)throw new LocalOperatorError("context");
   return row;
 }
 function pins(row:LocalImageOperatorActivation,env:NodeJS.ProcessEnv):VerificationPins {
@@ -51,6 +58,7 @@ async function session(env:NodeJS.ProcessEnv,h:Headers) {
   try {return await reader.sessionFromHeaders(h);}finally {await reader.close();}
 }
 async function view(row:LocalImageOperatorActivation,repo:DrizzleLocalImageOperatorRepository,actor:LocalOperatorActor):Promise<LocalOperatorView> {
+  const consentOnly=isConsentOnlyActivation(row);
   const run=registry().get(row.id,"run"),fixture=registry().get(row.id,"fixture");
   const retainUntil=row.imageId?await repo.fixtureRetentionUntil(row.id,row.ownerId):null;
   let phase=row.phase as LocalOperatorView["phase"];
@@ -58,12 +66,12 @@ async function view(row:LocalImageOperatorActivation,repo:DrizzleLocalImageOpera
   const sessionMatches=!row.sessionHash||row.sessionHash===mediaSessionHash(actor.ownerId,actor.id);
   const live=sessionMatches&&Date.parse(row.expiresAt)>Date.now()&&!row.stoppedAt&&!row.cancelRequestedAt;
   return {phase,revision:row.revision,canConsent:live&&phase==="armed"&&!row.consentStartedAt,
-    canPrepare:live&&phase==="connected"&&!row.fixtureStartedAt,canRun:live&&phase==="ready"&&!row.runStartedAt,
-    canCancel:sessionMatches&&!!((run&&!run.settled)||(fixture&&!fixture.settled))&&!row.cancelRequestedAt,
-    canCleanup:!!row.settledAt&&!!row.imageId&&!row.cleanupStartedAt&&!!retainUntil&&Date.parse(retainUntil)<=Date.now(),
-    message:phase==="unknown"?"The owning process or acknowledgement is unavailable. Do not repeat the attempt.":phase==="cleanup-queued"?"Local fixture removed; private-object cleanup is queued. Remote erasure is unproven.":phase==="settled"?"The diagnostic has settled. Review its bounded result; no association was created.":"Local diagnostic only. Every action requires confirmation and can be used once.",
+    canPrepare:!consentOnly&&live&&phase==="connected"&&!row.fixtureStartedAt,canRun:!consentOnly&&live&&phase==="ready"&&!row.runStartedAt,
+    canCancel:!consentOnly&&sessionMatches&&!!((run&&!run.settled)||(fixture&&!fixture.settled))&&!row.cancelRequestedAt,
+    canCleanup:!consentOnly&&!!row.settledAt&&!!row.imageId&&!row.cleanupStartedAt&&!!retainUntil&&Date.parse(retainUntil)<=Date.now(),
+    message:consentOnly?"Reauthorization only. No refresh, image or fixture action is available. Do not repeat the attempt.":phase==="unknown"?"The owning process or acknowledgement is unavailable. Do not repeat the attempt.":phase==="cleanup-queued"?"Local fixture removed; private-object cleanup is queued. Remote erasure is unproven.":phase==="settled"?"The diagnostic has settled. Review its bounded result; no association was created.":"Local diagnostic only. Every action requires confirmation and can be used once.",
     budget:{exchange:!!row.exchangeIntentAt,identity:!!row.identityIntentAt,
-      post:row.runStartedAt?null:false,get:row.runStartedAt?null:false,ceiling:4},
+      post:row.runStartedAt?null:false,get:row.runStartedAt?null:false,ceiling:consentOnly?2:4},
     reportText:run?.result??null,retainUntil,cleanupNotBefore:row.cleanupNotBefore,associated:false};
 }
 async function status(env:NodeJS.ProcessEnv,c:LocalOperatorActivationContext,actor:LocalOperatorActor) {
@@ -72,12 +80,14 @@ async function status(env:NodeJS.ProcessEnv,c:LocalOperatorActivationContext,act
 
 export async function localImageOperatorApi(request:Request,env=process.env) {
   let c:LocalOperatorActivationContext|null=null;
-  try {c=localOperatorContext(env);if(c)assertLocalOperatorSource(c);}catch {c=null; /* Fail closed before constructing clients. */ }
+  try {c=context(env);}catch { /* Fail closed before constructing clients. */ }
   return handleLocalOperatorRequest(request,{enabled:()=>!!c,session:h=>session(env,h),status:actor=>status(env,c!,actor),
     async action(actor,input,h) {
       const active=context(env);
       return withRepository(env,active,async repo=>{
         let row=match(await repo.activation(active.id,actor.ownerId),active);
+        const consentOnly=isConsentOnlyActivation(row);
+        if(consentOnly&&input.action!=="consent")throw new LocalOperatorError("context");
         if(row.revision!==input.revision)throw new LocalOperatorError("conflict");
         if(input.action==="consent") {
           const config=ebayConfig(env),key=env.EBAY_CREDENTIAL_ENCRYPTION_KEY;
@@ -85,7 +95,14 @@ export async function localImageOperatorApi(request:Request,env=process.env) {
           // Begin constructs no network client; this gateway can never exchange.
           const denied=async()=>{throw new EbayError("permissions");};
           const service=createEbayConnectionService(repo.consentRepository(row.id,actor,input.revision),{exchange:denied,identity:denied,refresh:denied},new EbayTokenCipher(key),config);
-          const authorizationUrl=await service.begin(actor.ownerId,actor.id,"media-discovery");
+          let armed=false;
+          const authorizationUrl=await service.begin(actor.ownerId,actor.id,"media-discovery",consentOnly
+            ? expiry=>{armed=armEbayCallbackDiagnostic(env,row.sellerKey,expiry);}
+            : undefined);
+          if(consentOnly&&!armed){
+            await repo.stop(row.id,row.ownerId);
+            throw new LocalOperatorError("unavailable");
+          }
           row=match(await repo.activation(active.id,actor.ownerId),active);
           return {state:await view(row,repo,actor),authorizationUrl};
         }
@@ -138,14 +155,16 @@ export async function localImageOperatorApi(request:Request,env=process.env) {
 export async function localImageOperatorCallback(request:Request,path:"callback"|"declined",env=process.env,
   observation?:EbayCallbackObservation):Promise<Response|null> {
   if(env.MARKETPLACE_TEST_BUILD==="1"||env.BETTER_AUTH_URL!==LOCAL_ORIGIN||env.VERCEL)return null;
+  const consentOnly=env.LOCAL_IMAGE_OPERATOR_MODE===CONSENT_ONLY_MODE&&!!env.LOCAL_IMAGE_OPERATOR_ID;
+  const refused=()=>new Response("The local diagnostic authorization stopped. Do not repeat it.",{status:409,headers:localOperatorHeaders});
   const rejection=rejectLocalOperatorCallback(request,path,observation);if(rejection)return rejection;
   const callbackUrl=new URL(request.url),state=callbackUrl.searchParams.get("state");
   if(!state) {
     // Some genuine declines omit state. Only the active, same-session pending
     // operator can be stopped; no old or unrelated authorization is consumed.
-    if(path!=="declined"&&callbackUrl.searchParams.get("error")!=="access_denied")return null;
-    const active=localOperatorContext(env);if(!active)return null;
-    assertLocalOperatorSource(active);
+    if(path!=="declined"&&callbackUrl.searchParams.get("error")!=="access_denied")return consentOnly?refused():null;
+    if(!env.LOCAL_IMAGE_OPERATOR_ID)return null;
+    const active=context(env);
     const actor=await session(env,request.headers);if(!actor)return new Response(null,{status:401,headers:localOperatorHeaders});
     return withRepository(env,active,async repo=>{
       const row=match(await repo.activation(active.id,actor.ownerId),active);
@@ -170,17 +189,18 @@ export async function localImageOperatorCallback(request:Request,path:"callback"
     const row=await new DrizzleLocalImageOperatorRepository(db).byStateHash(hash);
     if(!row)return null;
     observeUnbound(observation,"operator-state-refused");
-    return new Response("The local diagnostic authorization stopped. Do not repeat it.",{status:409,headers:localOperatorHeaders});
+    return refused();
   }
   const pool=openLocalDatabasePool(env,"execution",true);pool.on("error",()=>{});
   try {
     const db=drizzle(pool,{schema});
     const present=await db.execute(sql`SELECT to_regclass('public.local_image_operator_activations') AS name`);
-    if(!present.rows[0]?.name)return null;
+    if(!present.rows[0]?.name)return consentOnly?refused():null;
     const repo=new DrizzleLocalImageOperatorRepository(db),row=await repo.byStateHash(hash);
-    if(!row)return null;
+    if(!row)return consentOnly?refused():null;
     try {
       const active=context(env);match(row,active);
+      if(consentOnly&&row.phase!=="consent-pending")return refused();
       const config=ebayConfig(env),reader=openLocalSessionReader(env,true);
       try {
         const actor=await reader.sessionFromHeaders(request.headers);
@@ -194,12 +214,14 @@ export async function localImageOperatorCallback(request:Request,path:"callback"
         const key=env.EBAY_CREDENTIAL_ENCRYPTION_KEY;
         if(!key||key===env.BETTER_AUTH_SECRET||key===env.REVERB_CREDENTIAL_ENCRYPTION_KEY)throw new LocalOperatorError("context");
         const service=createEbayConnectionService(repo.consentRepository(row.id,actor,row.revision),gateway,new EbayTokenCipher(key),config);
-        const response=await handleEbayCallback(request,path,{origin:LOCAL_ORIGIN,session:async()=>({owner:actor.ownerId,sessionId:actor.id}),complete:(...args)=>service.complete(...args)});
+        const response=await handleEbayCallback(request,path,{origin:LOCAL_ORIGIN,observation,
+          session:async()=>({owner:actor.ownerId,sessionId:actor.id}),
+          complete:(owner,id,state,code,denied)=>service.complete(owner,id,state,code,denied,observation)});
         const location=response.headers.get("location");
         if(location?.includes("result=connected"))return new Response(null,{status:303,headers:{...localOperatorHeaders,Location:`${LOCAL_ORIGIN}/operator/ebay-image-verification`}});
         await repo.stop(row.id,row.ownerId);
         return new Response(null,{status:303,headers:{...localOperatorHeaders,Location:`${LOCAL_ORIGIN}/operator/ebay-image-verification`}});
       } finally {await reader.close();}
-    } catch {return new Response("The local diagnostic authorization stopped. Do not repeat it.",{status:409,headers:localOperatorHeaders});}
+    } catch {return refused();}
   } finally {await pool.end();}
 }

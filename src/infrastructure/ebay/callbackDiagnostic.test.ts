@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EBAY_DISCOVERY_SCOPES, EBAY_OAUTH_STATE_SECONDS } from "../../application/ebayConnection";
 import { BOUND_CALLBACK_EVENTS, UNBOUND_CALLBACK_EVENTS } from "../../application/ebayCallbackObservation";
-import { armEbayCallbackDiagnostic, openEbayCallbackObservation } from "./callbackDiagnostic";
+import { armEbayCallbackDiagnostic, canArmBrowserReauthorization, openEbayCallbackObservation } from "./callbackDiagnostic";
 
 const started = Date.parse("2026-01-01T01:02:03Z"), end = started + EBAY_OAUTH_STATE_SECONDS * 1000;
 const seller = "c".repeat(64), expiresAt = new Date(end).toISOString();
@@ -23,6 +23,16 @@ const atStart = () => started;
 const arm = (settings = env, pin = seller, expiry = expiresAt) => armEbayCallbackDiagnostic(settings, pin, expiry, atStart);
 const open = (settings = env, now = atStart) => openEbayCallbackObservation(settings, now);
 
+it("arms observation only for the pinned consent-only browser activation and a fresh private directory", () => {
+  const active={...env,LOCAL_IMAGE_OPERATOR_ID:"synthetic",LOCAL_IMAGE_OPERATOR_MODE:"reauthorization-only",STAGE9B_REAUTHORIZATION_ACTIVATION_ID:"synthetic"};
+  expect(canArmBrowserReauthorization({...active,LOCAL_IMAGE_OPERATOR_MODE:"image-diagnostic"})).toBe(false);
+  expect(canArmBrowserReauthorization({...active,STAGE9B_REAUTHORIZATION_ACTIVATION_ID:"different"})).toBe(false);
+  expect(canArmBrowserReauthorization(active)).toBe(true);
+  expect(arm(active)).toBe(true);
+  expect(canArmBrowserReauthorization(active)).toBe(false);
+  expect(arm(active)).toBe(false);
+  expect(open(active)).toBeDefined();
+});
 it("is default-off and neither opens nor arms for a foreign or overriding database target", () => {
   expect(arm({ ...env, STAGE9B_CALLBACK_DIAGNOSTIC_DIR: undefined })).toBe(false);
   expect(open({ ...env, STAGE9B_CALLBACK_DIAGNOSTIC_DIR: undefined })).toBeUndefined();

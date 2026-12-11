@@ -3,13 +3,13 @@ import { and, eq, sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { disposableVerificationDatabase } from "../../test/disposableVerificationDatabase";
 import { listingFixture } from "../../test/fixtures";
-import { LocalOperatorError } from "../../application/localImageOperator";
+import { CONSENT_ONLY_RECIPES, LocalOperatorError } from "../../application/localImageOperator";
 import { EBAY_DISCOVERY_SCOPES, type ConnectedValues } from "../../application/ebayConnection";
 import { realMediaDigest, mediaSessionHash } from "../../application/ebayRealMedia";
 import { DrizzleEbayRealMediaRepository } from "./drizzleEbayRealMediaRepository";
 import { queueVerificationFixtureCleanup } from "../../../scripts/image-verification-cleanup";
 import { DrizzleListingRepository } from "./drizzleListingRepository";
-import { DrizzleLocalImageOperatorRepository, type LocalOperatorActor } from "./drizzleLocalImageOperatorRepository";
+import { DrizzleLocalImageOperatorRepository, type LocalOperatorActor, type LocalOperatorApproval } from "./drizzleLocalImageOperatorRepository";
 import * as schema from "../db/schema";
 
 vi.mock("dotenv", () => { throw Error("Private configuration forbidden"); });
@@ -24,9 +24,9 @@ const row = async () => (await repo.activation(activation, actor.ownerId))!;
 const stamp = () => new Date(Date.now() + 3_600_000).toISOString();
 const values = (): ConnectedValues => ({ sellerId: seller, sellerLabel: "Synthetic seller", access: envelope, refresh: envelope,
   accessExpiresAt: stamp(), refreshExpiresAt: stamp(), scopes: [...EBAY_DISCOVERY_SCOPES] });
-async function consent() {
+async function consent(stateExpiresAt = stamp()) {
   const proxy = repo.consentRepository(activation, actor, (await row()).revision), state = realMediaDigest(randomUUID());
-  await proxy.begin(actor.ownerId, realMediaDigest(actor.id), config, state, "2000-01-01T00:00:00.000Z", stamp(), EBAY_DISCOVERY_SCOPES);
+  await proxy.begin(actor.ownerId, realMediaDigest(actor.id), config, state, "2000-01-01T00:00:00.000Z", stateExpiresAt, EBAY_DISCOVERY_SCOPES);
   return { proxy, state };
 }
 async function connected() {
@@ -58,6 +58,55 @@ beforeEach(async () => {
   await repo.arm({ id: activation, ownerId, connectionId, initialConnectionVersion: version, sellerKey: seller, configHash: config, reviewedHead: "a".repeat(40), reviewedTree: "b".repeat(40), derivativeRecipe: "synthetic-derivative", comparisonRecipe: "synthetic-comparison", expiresAt: stamp() });
 });
 afterAll(async () => { if (isolated) await isolated.close(); });
+
+const consentDeadline=()=>new Date(Date.now()+600_000).toISOString();
+const old=()=>new Date(Date.now()-60_000).toISOString();
+async function reauthorizationApproval() {
+  const original=await row();
+  await db.update(schema.ebayConnections).set({scopes:[...EBAY_DISCOVERY_SCOPES],accessExpiresAt:old()})
+    .where(eq(schema.ebayConnections.ownerId,actor.ownerId));
+  activation=randomUUID();
+  return {id:activation,ownerId:actor.ownerId,connectionId:original.connectionId,initialConnectionVersion:version,
+    sellerKey:seller,configHash:config,reviewedHead:original.reviewedHead,reviewedTree:original.reviewedTree,
+    ...CONSENT_ONLY_RECIPES,expiresAt:stamp()} satisfies LocalOperatorApproval;
+}
+it("retains a one-use reauthorization run ID and cannot prepare a fixture after the save", async () => {
+  const approval=await reauthorizationApproval();
+  await repo.arm(approval);
+  await expect(repo.arm(approval)).rejects.toBeInstanceOf(LocalOperatorError);
+  const starts=await Promise.allSettled([consent(consentDeadline()),consent(consentDeadline())]);
+  const committed=starts.find(x=>x.status==="fulfilled");
+  expect(starts.filter(x=>x.status==="fulfilled")).toHaveLength(1);
+  if(!committed||committed.status!=="fulfilled")throw new Error("Synthetic consent did not commit.");
+  const {proxy,state}=committed.value;
+  await proxy.consume(actor.ownerId,realMediaDigest(actor.id),config,state,new Date().toISOString());
+  await repo.consumeCallbackIntent(activation,actor,state,"exchange");
+  await repo.consumeCallbackIntent(activation,actor,state,"identity");
+  await proxy.connect(actor.ownerId,(await row()).consentVersion!,values(),stamp());
+  const saved=await row();
+  expect(saved.phase).toBe("connected");
+  await expect(repo.beginFixture(activation,actor,saved.revision,randomUUID())).rejects.toBeInstanceOf(LocalOperatorError);
+  await expect(repo.claimRun(activation,actor,saved.revision,randomUUID())).rejects.toBeInstanceOf(LocalOperatorError);
+  expect(await repo.stop(activation,actor.ownerId)).toEqual(saved);
+});
+it.each(["sufficient-access","expired-refresh","changed-scope","overlap","state-deadline"] as const)(
+  "refuses a consent-only start after %s changes without consuming authority or changing credentials", async kind => {
+    const approval=await reauthorizationApproval(); await repo.arm(approval);
+    const expected=await row(), connection=schema.ebayConnections, selected=eq(connection.ownerId,actor.ownerId);
+    if(kind==="sufficient-access")await db.update(connection).set({accessExpiresAt:stamp()}).where(selected);
+    if(kind==="expired-refresh")await db.update(connection).set({refreshExpiresAt:old()}).where(selected);
+    if(kind==="changed-scope")await db.update(connection).set({scopes:[EBAY_DISCOVERY_SCOPES[0]]}).where(selected);
+    if(kind==="overlap")await db.insert(schema.ebayOauthStates).values({hash:realMediaDigest("synthetic-live-state"),ownerId:actor.ownerId,
+      sessionHash:realMediaDigest(actor.id),configHash:config,connectionVersion:version,
+      requestedScopes:[...EBAY_DISCOVERY_SCOPES],expiresAt:consentDeadline()});
+    const before=await db.select().from(connection).where(selected);
+    await expect(consent(kind==="state-deadline"?new Date(Date.parse(approval.expiresAt)+1).toISOString():consentDeadline()))
+      .rejects.toBeInstanceOf(LocalOperatorError);
+    expect(await row()).toEqual(expected);
+    expect(await db.select().from(connection).where(selected)).toEqual(before);
+    expect(await db.select().from(schema.ebayOauthStates).where(eq(schema.ebayOauthStates.ownerId,actor.ownerId)))
+      .toHaveLength(kind==="overlap"?1:0);
+  });
 
 it("migrates fresh and repeatedly without weakening retained ledgers", async () => {
   await migrate(db, { migrationsFolder: "drizzle" });
