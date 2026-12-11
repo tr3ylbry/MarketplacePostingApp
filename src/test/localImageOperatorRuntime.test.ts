@@ -65,6 +65,7 @@ vi.mock("../infrastructure/repositories/drizzleLocalImageOperatorRepository", ()
   requestCancel(...args: unknown[]) { return mock.methods.requestCancel(...args); }
   settle(...args: unknown[]) { return mock.methods.settle(...args); }
   stop(...args: unknown[]) { return mock.methods.stop(...args); }
+  stopPendingConsentWithoutState(...args: unknown[]) { return mock.methods.stopPendingConsentWithoutState(...args); }
   beginCleanup(...args: unknown[]) { return mock.methods.beginCleanup(...args); }
   recordCleanup(...args: unknown[]) { return mock.methods.recordCleanup(...args); }
 } }));
@@ -123,6 +124,11 @@ beforeEach(() => {
     requestCancel: vi.fn(async () => { mock.events.push("cancel-commit"); return change({ cancelRequestedAt: new Date().toISOString() }); }),
     settle: vi.fn(async () => { mock.events.push("settled-commit"); return change({ phase: "settled", settledAt: new Date().toISOString() }); }),
     stop: vi.fn(async () => { mock.events.push("stop-commit"); return change({ phase: "stopped", stoppedAt: new Date().toISOString() }); }),
+    stopPendingConsentWithoutState: vi.fn(async (_id: string, actor: LocalOperatorActor) => {
+      if (mock.consumed || mock.row!.phase !== "consent-pending" ||
+          mock.row!.sessionHash !== mediaSessionHash(actor.ownerId, actor.id)) throw new LocalOperatorError("context");
+      return change({ phase: "stopped", stoppedAt: new Date().toISOString() });
+    }),
     beginCleanup: vi.fn(async () => { if (!mock.retention || Date.parse(mock.retention) > Date.now()) throw new LocalOperatorError("context"); mock.events.push("cleanup-commit"); return change({ cleanupStartedAt: new Date().toISOString() }); }),
     recordCleanup: vi.fn(async (_id: string, _owner: string, at: string) => change({ phase: "cleanup-queued", cleanupNotBefore: at })),
   } as unknown as typeof mock.methods;
@@ -165,6 +171,67 @@ function reauthorizationOnly() {
   Object.assign(mock.row!,CONSENT_ONLY_RECIPES);
   return {...env,LOCAL_IMAGE_OPERATOR_MODE:CONSENT_ONLY_MODE,STAGE9B_PREFLIGHT_HTTPS_LAUNCH:"1"};
 }
+const callbackObservation = () => ({ unbound: vi.fn(), consumed: vi.fn(), bound: vi.fn() });
+
+it.each(["exchange", "identity"])("does not stop the owning callback when a duplicate arrives during %s", async stage => {
+  const settings = reauthorizationOnly(); pending();
+  const provider = stage === "exchange" ? mock.exchange : mock.identity;
+  const originalProvider = provider.getMockImplementation()!;
+  const started = deferred<void>(), release = deferred<void>();
+  provider.mockImplementationOnce(async () => {
+    started.resolve();
+    await release.promise;
+    return originalProvider();
+  });
+  const ownerObservation = callbackObservation(), duplicateObservation = callbackObservation();
+  const owner = localImageOperatorCallback(callback(), "callback", settings, ownerObservation);
+  try {
+    await started.promise;
+    const duplicate = await localImageOperatorCallback(callback(), "callback", settings, duplicateObservation);
+    expect(duplicate?.status).toBe(409);
+    expect(mock.row!.phase).toBe("consent-pending");
+    expect(mock.methods.stop).not.toHaveBeenCalled();
+    expect(duplicateObservation.unbound).toHaveBeenCalledWith("state-consumption-unconfirmed");
+    expect(duplicateObservation.consumed).not.toHaveBeenCalled();
+    expect(duplicateObservation.bound).not.toHaveBeenCalled();
+    const statelessDecline = await localImageOperatorCallback(callback("", "declined"), "declined", settings);
+    expect(statelessDecline?.status).toBe(409);
+    expect(mock.row!.phase).toBe("consent-pending");
+  } finally { release.resolve(); await owner; }
+  expect((await owner)?.status).toBe(303);
+  expect(mock.row!.phase).toBe("connected");
+  expect(mock.exchange).toHaveBeenCalledOnce();
+  expect(mock.identity).toHaveBeenCalledOnce();
+  expect(mock.events.filter(event => event === "credentials-connect")).toHaveLength(1);
+  expect(ownerObservation.bound).toHaveBeenCalledWith("saved");
+});
+
+it.each([
+  ["signed out", "session-missing"],
+  ["session reader failed", "session-unavailable"],
+  ["wrong owner", "operator-state-refused"],
+  ["different session", "operator-state-refused"],
+] as const)("records a redacted unbound refusal for %s", async (kind, phase) => {
+  const settings = reauthorizationOnly(); pending();
+  const observation = callbackObservation(), activation = copy();
+  switch (kind) {
+    case "signed out": mock.reader.mockResolvedValueOnce(null); break;
+    case "session reader failed": mock.reader.mockRejectedValueOnce(new Error("synthetic private session error")); break;
+    case "wrong owner": mock.reader.mockResolvedValueOnce({ ...mock.actor!, ownerId: "different-owner" }); break;
+    case "different session": mock.reader.mockResolvedValueOnce({ ...mock.actor!, id: "different-session" }); break;
+  }
+  const response = await localImageOperatorCallback(callback(), "callback", settings, observation);
+  expect(response?.status).toBe(409);
+  expect(observation.unbound.mock.calls).toEqual([[phase]]);
+  expect(observation.consumed).not.toHaveBeenCalled();
+  expect(observation.bound).not.toHaveBeenCalled();
+  expect(mock.row).toEqual(activation);
+  expect(mock.consumed).toBe(false);
+  expect(mock.constructClient).not.toHaveBeenCalled();
+  expect(mock.methods.stop).not.toHaveBeenCalled();
+  expect(mock.closeReader).toHaveBeenCalledOnce();
+});
+
 it("arms a single consent-only same-tab request without constructing an eBay client", async () => {
   const settings=reauthorizationOnly();
   const response=await localImageOperatorApi(request("consent"),settings);
@@ -276,7 +343,13 @@ it.each(["exchange", "identity", "wrong-seller"])("stops %s failure while preser
 });
 it("handles stateful and missing-state cancellation without exchange or credentials", async () => {
   pending(); const before = { ...mock.connection! }; expect((await localImageOperatorCallback(callback(`state=${mock.state}`, "declined"), "declined", env))!.status).toBe(303); expect(mock.consumed).toBe(true); expect(mock.exchange).not.toHaveBeenCalled(); expect(mock.identity).not.toHaveBeenCalled(); expect(mock.connection).toEqual(before);
-  pending(); expect((await localImageOperatorCallback(callback("", "declined"), "declined", env))!.status).toBe(303); expect(mock.connection).toEqual(before); expect(mock.constructClient).toHaveBeenCalledOnce();
+  mock.consumed=false; pending();
+  const observation = callbackObservation();
+  expect((await localImageOperatorCallback(callback("", "declined"), "declined", env, observation))!.status).toBe(303);
+  expect(observation.unbound.mock.calls).toEqual([["session-verified"], ["decline-without-state"]]);
+  expect(observation.bound).not.toHaveBeenCalled();
+  expect(mock.consumed).toBe(false);
+  expect(mock.connection).toEqual(before); expect(mock.constructClient).toHaveBeenCalledOnce();
 });
 
 it("preserves an inactive ordinary callback with supported hosted database/query configuration", async () => {

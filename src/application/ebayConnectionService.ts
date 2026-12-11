@@ -68,7 +68,8 @@ export function createEbayConnectionService(repo: EbayConnectionRepository, gate
       url.search = new URLSearchParams({ client_id: config.clientId, response_type: "code", redirect_uri: config.ruName, scope: requested.join(" "), state }).toString();
       return url.toString();
     },
-    async complete(owner: string, sessionId: string, rawState: unknown, code: unknown, denied = false, observation?: EbayCallbackObservation) {
+    async complete(owner: string, sessionId: string, rawState: unknown, code: unknown, denied = false,
+      observation?: EbayCallbackObservation, onStateConsumed?: () => void) {
       ownerIdSchema.parse(owner);
       if (!sessionId || !stateValue.safeParse(rawState).success) {
         observeUnbound(observation, "state-invalid");
@@ -77,6 +78,8 @@ export function createEbayConnectionService(repo: EbayConnectionRepository, gate
       let row;
       try { row = await repo.consume(owner, hash(sessionId), config.fingerprint, hash(rawState as string), clock().toISOString()); }
       catch (error) { observeUnbound(observation, "state-consumption-unconfirmed"); throw error; }
+      // This request owns completion only after the consume transaction is acknowledged.
+      onStateConsumed?.();
       if (observation) observeConsumed(observation, { expiresAt: row.stateExpiresAt, sellerId: row.sellerId, scopes: row.requestedScopes });
       if (denied) {
         observeBound(observation, "denied");

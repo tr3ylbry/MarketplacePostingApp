@@ -1,4 +1,4 @@
-import { and, eq, sql, type SQL } from "drizzle-orm";
+import { and, eq, isNull, sql, type SQL } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -148,6 +148,22 @@ export class DrizzleLocalImageOperatorRepository {
       hash.parse(stateHash); const row = await this.lock(tx, activation, actor);
       if (row.consentStateHash !== stateHash || row.phase !== "consent-pending" || (kind !== "exchange" && kind !== "identity")) throw new LocalOperatorError("context");
       return this.update(tx, row, kind === "exchange" ? { exchangeIntentAt: now } : { identityIntentAt: now });
+    }));
+  }
+  async stopPendingConsentWithoutState(activation: string, actor: LocalOperatorActor) {
+    return this.protect(() => this.db.transaction(async tx => {
+      // lock() takes the same connection lock as OAuth state consumption.
+      // A stateless decline cannot stop an already acknowledged callback,
+      // including the window before it commits its first request intent.
+      const row = await this.lock(tx, activation, actor);
+      if (row.phase !== "consent-pending" || !row.sessionHash || !row.consentStateHash || !row.consentVersion)
+        throw new LocalOperatorError("context");
+      const states = schema.ebayOauthStates;
+      const [pending] = await tx.select({ hash: states.hash }).from(states)
+        .where(and(eq(states.hash, row.consentStateHash), eq(states.ownerId, row.ownerId),
+          eq(states.connectionVersion, row.consentVersion), isNull(states.consumedAt)));
+      if (!pending) throw new LocalOperatorError("context");
+      return this.update(tx, row, { phase: "stopped", stoppedAt: now });
     }));
   }
   async beginFixture(activation: string, actor: LocalOperatorActor, revision: number, listingId: string) {

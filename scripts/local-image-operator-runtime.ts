@@ -57,6 +57,16 @@ async function session(env:NodeJS.ProcessEnv,h:Headers) {
   const reader=openLocalSessionReader(env,true);
   try {return await reader.sessionFromHeaders(h);}finally {await reader.close();}
 }
+async function callbackSession(env:NodeJS.ProcessEnv,h:Headers,observation?:EbayCallbackObservation) {
+  try {
+    const actor=await session(env,h);
+    if(!actor)observeUnbound(observation,"session-missing");
+    return actor;
+  } catch(error) {
+    observeUnbound(observation,"session-unavailable");
+    throw error;
+  }
+}
 async function view(row:LocalImageOperatorActivation,repo:DrizzleLocalImageOperatorRepository,actor:LocalOperatorActor):Promise<LocalOperatorView> {
   const consentOnly=isConsentOnlyActivation(row);
   const run=registry().get(row.id,"run"),fixture=registry().get(row.id,"fixture");
@@ -156,21 +166,29 @@ export async function localImageOperatorCallback(request:Request,path:"callback"
   observation?:EbayCallbackObservation):Promise<Response|null> {
   if(env.MARKETPLACE_TEST_BUILD==="1"||env.BETTER_AUTH_URL!==LOCAL_ORIGIN||env.VERCEL)return null;
   const consentOnly=env.LOCAL_IMAGE_OPERATOR_MODE===CONSENT_ONLY_MODE&&!!env.LOCAL_IMAGE_OPERATOR_ID;
-  const refused=()=>new Response("The local diagnostic authorization stopped. Do not repeat it.",{status:409,headers:localOperatorHeaders});
+  const refused=()=>new Response("This authorization callback was refused. Do not repeat it.",{status:409,headers:localOperatorHeaders});
+  const stateRefused=()=>{observeUnbound(observation,"operator-state-refused");return refused();};
+  const operatorPage=()=>new Response(null,{status:303,headers:{...localOperatorHeaders,Location:`${LOCAL_ORIGIN}/operator/ebay-image-verification`}});
   const rejection=rejectLocalOperatorCallback(request,path,observation);if(rejection)return rejection;
   const callbackUrl=new URL(request.url),state=callbackUrl.searchParams.get("state");
   if(!state) {
     // Some genuine declines omit state. Only the active, same-session pending
     // operator can be stopped; no old or unrelated authorization is consumed.
-    if(path!=="declined"&&callbackUrl.searchParams.get("error")!=="access_denied")return consentOnly?refused():null;
+    if(path!=="declined"&&callbackUrl.searchParams.get("error")!=="access_denied")return consentOnly?stateRefused():null;
     if(!env.LOCAL_IMAGE_OPERATOR_ID)return null;
     const active=context(env);
-    const actor=await session(env,request.headers);if(!actor)return new Response(null,{status:401,headers:localOperatorHeaders});
+    const actor=await callbackSession(env,request.headers,observation);if(!actor)return new Response(null,{status:401,headers:localOperatorHeaders});
     return withRepository(env,active,async repo=>{
-      const row=match(await repo.activation(active.id,actor.ownerId),active);
-      if(row.phase!=="consent-pending"||row.sessionHash!==mediaSessionHash(actor.ownerId,actor.id))throw new LocalOperatorError("context");
-      await repo.stop(row.id,row.ownerId);
-      return new Response(null,{status:303,headers:{...localOperatorHeaders,Location:`${LOCAL_ORIGIN}/operator/ebay-image-verification`}});
+      try {
+        const row=match(await repo.activation(active.id,actor.ownerId),active);
+        await repo.stopPendingConsentWithoutState(row.id,actor);
+      } catch(error) {
+        if(error instanceof LocalOperatorError)return stateRefused();
+        throw error;
+      }
+      observeUnbound(observation,"session-verified");
+      observeUnbound(observation,"decline-without-state");
+      return operatorPage();
     });
   }
   if(!/^[A-Za-z0-9_-]{43}$/.test(state)){
@@ -188,40 +206,42 @@ export async function localImageOperatorCallback(request:Request,path:"callback"
     if(!present.rows[0]?.name)return null;
     const row=await new DrizzleLocalImageOperatorRepository(db).byStateHash(hash);
     if(!row)return null;
-    observeUnbound(observation,"operator-state-refused");
-    return refused();
+    return stateRefused();
   }
   const pool=openLocalDatabasePool(env,"execution",true);pool.on("error",()=>{});
   try {
     const db=drizzle(pool,{schema});
     const present=await db.execute(sql`SELECT to_regclass('public.local_image_operator_activations') AS name`);
-    if(!present.rows[0]?.name)return consentOnly?refused():null;
+    if(!present.rows[0]?.name)return consentOnly?stateRefused():null;
     const repo=new DrizzleLocalImageOperatorRepository(db),row=await repo.byStateHash(hash);
-    if(!row)return consentOnly?refused():null;
+    if(!row)return consentOnly?stateRefused():null;
     try {
       const active=context(env);match(row,active);
-      if(consentOnly&&row.phase!=="consent-pending")return refused();
-      const config=ebayConfig(env),reader=openLocalSessionReader(env,true);
-      try {
-        const actor=await reader.sessionFromHeaders(request.headers);
-        if(!actor||actor.ownerId!==row.ownerId)throw new LocalOperatorError("auth");
-        const client=new EbayClient(config);
-        const gateway:EbayGateway={
-          async exchange(code){assertLocalOperatorSource(active);await repo.consumeCallbackIntent(row.id,actor,hash,"exchange");return client.exchange(code);},
-          async identity(access){assertLocalOperatorSource(active);await repo.consumeCallbackIntent(row.id,actor,hash,"identity");return client.identity(access);},
-          async refresh(){throw new EbayError("permissions");},
-        };
-        const key=env.EBAY_CREDENTIAL_ENCRYPTION_KEY;
-        if(!key||key===env.BETTER_AUTH_SECRET||key===env.REVERB_CREDENTIAL_ENCRYPTION_KEY)throw new LocalOperatorError("context");
-        const service=createEbayConnectionService(repo.consentRepository(row.id,actor,row.revision),gateway,new EbayTokenCipher(key),config);
-        const response=await handleEbayCallback(request,path,{origin:LOCAL_ORIGIN,observation,
-          session:async()=>({owner:actor.ownerId,sessionId:actor.id}),
-          complete:(owner,id,state,code,denied)=>service.complete(owner,id,state,code,denied,observation)});
-        const location=response.headers.get("location");
-        if(location?.includes("result=connected"))return new Response(null,{status:303,headers:{...localOperatorHeaders,Location:`${LOCAL_ORIGIN}/operator/ebay-image-verification`}});
-        await repo.stop(row.id,row.ownerId);
-        return new Response(null,{status:303,headers:{...localOperatorHeaders,Location:`${LOCAL_ORIGIN}/operator/ebay-image-verification`}});
-      } finally {await reader.close();}
+      if(row.phase!=="consent-pending")return stateRefused();
+      const actor=await callbackSession(env,request.headers,observation);
+      if(!actor)return refused();
+      if(actor.ownerId!==row.ownerId||row.sessionHash!==mediaSessionHash(actor.ownerId,actor.id))return stateRefused();
+      const config=ebayConfig(env);
+      const client=new EbayClient(config);
+      const gateway:EbayGateway={
+        async exchange(code){assertLocalOperatorSource(active);await repo.consumeCallbackIntent(row.id,actor,hash,"exchange");return client.exchange(code);},
+        async identity(access){assertLocalOperatorSource(active);await repo.consumeCallbackIntent(row.id,actor,hash,"identity");return client.identity(access);},
+        async refresh(){throw new EbayError("permissions");},
+      };
+      const key=env.EBAY_CREDENTIAL_ENCRYPTION_KEY;
+      if(!key||key===env.BETTER_AUTH_SECRET||key===env.REVERB_CREDENTIAL_ENCRYPTION_KEY)throw new LocalOperatorError("context");
+      const service=createEbayConnectionService(repo.consentRepository(row.id,actor,row.revision),gateway,new EbayTokenCipher(key),config);
+      let ownsCompletion=false, outcome:"connected"|"denied"|undefined;
+      await handleEbayCallback(request,path,{origin:LOCAL_ORIGIN,observation,
+        session:async()=>({owner:actor.ownerId,sessionId:actor.id}),
+        async complete(owner,id,state,code,denied) {
+          outcome=await service.complete(owner,id,state,code,denied,observation,()=>{ownsCompletion=true;});
+        }});
+      // A failed or duplicate delivery without an acknowledged consume may
+      // not stop another request that already owns the callback.
+      if(!ownsCompletion)return refused();
+      if(outcome!=="connected")await repo.stop(row.id,row.ownerId);
+      return operatorPage();
     } catch {return refused();}
   } finally {await pool.end();}
 }

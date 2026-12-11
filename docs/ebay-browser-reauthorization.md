@@ -58,6 +58,12 @@ operation is included. The [redacted callback observer](ebay-callback-observatio
 arms after state commits and before the browser receives a URL. If arming fails,
 the start remains consumed and no URL is returned.
 
+Only the callback that successfully consumes the state can stop the attempt on
+a later failure. A duplicate or unconfirmed consumption cannot stop that
+callback or spend a request slot. A decline without state can stop only the
+same session's still-unconsumed attempt, checked under the connection lock.
+Early session and binding refusals record only a fixed unbound phase.
+
 Verify state consumption, the bound callback phases, the conditional save, and
 read-only connection/version/expiry metadata. Report committed intents
 separately from provider results and save acknowledgement. A banner alone

@@ -89,6 +89,31 @@ it("retains a one-use reauthorization run ID and cannot prepare a fixture after 
   await expect(repo.claimRun(activation,actor,saved.revision,randomUUID())).rejects.toBeInstanceOf(LocalOperatorError);
   expect(await repo.stop(activation,actor.ownerId)).toEqual(saved);
 });
+it("allows a same-session stateless decline only before callback state is consumed", async () => {
+  await repo.arm(await reauthorizationApproval());
+  const { state } = await consent(consentDeadline());
+  const active = await row(), extra = randomUUID();
+  await db.insert(schema.sessions).values({ id: extra, userId: actor.ownerId, token: randomUUID(), expiresAt: new Date(stamp()) });
+  await expect(repo.stopPendingConsentWithoutState(activation, { ...actor, id: extra })).rejects.toBeInstanceOf(LocalOperatorError);
+  expect(await row()).toEqual(active);
+  const stopped = await repo.stopPendingConsentWithoutState(activation, actor);
+  expect(stopped).toMatchObject({ phase: "stopped", exchangeIntentAt: null, identityIntentAt: null });
+  const [unchanged] = await db.select().from(schema.ebayOauthStates).where(eq(schema.ebayOauthStates.hash, state));
+  expect(unchanged.consumedAt).toBeNull();
+});
+it("refuses a stateless decline after acknowledged consumption even before any request intent", async () => {
+  await repo.arm(await reauthorizationApproval());
+  const { proxy, state } = await consent(consentDeadline());
+  const accepted = await proxy.consume(actor.ownerId, realMediaDigest(actor.id), config, state, new Date().toISOString());
+  const active = await row();
+  expect(active).toMatchObject({ phase: "consent-pending", exchangeIntentAt: null, identityIntentAt: null });
+  await expect(repo.stopPendingConsentWithoutState(activation, actor)).rejects.toBeInstanceOf(LocalOperatorError);
+  expect(await row()).toEqual(active);
+  await repo.consumeCallbackIntent(activation, actor, state, "exchange");
+  await repo.consumeCallbackIntent(activation, actor, state, "identity");
+  await proxy.connect(actor.ownerId, accepted.version, values(), stamp());
+  expect(await row()).toMatchObject({ phase: "connected", stoppedAt: null });
+});
 it.each(["sufficient-access","expired-refresh","changed-scope","overlap","state-deadline"] as const)(
   "refuses a consent-only start after %s changes without consuming authority or changing credentials", async kind => {
     const approval=await reauthorizationApproval(); await repo.arm(approval);

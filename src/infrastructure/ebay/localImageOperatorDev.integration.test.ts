@@ -194,6 +194,17 @@ it.each(["image-diagnostic",CONSENT_ONLY_MODE])("serves the signed %s browser op
       expect(JSON.parse(await readFile(join(observation,"armed.json"),"utf8"))).toEqual({expiresAt:expect.any(Number)});
       expect((await localGet(ca,endpoint,cookie,{action:"consent",revision:0,confirmed:true})).status).toBe(409);
       expect((await localGet(ca,endpoint,cookie,{action:"prepare-fixture",revision:1,confirmed:true})).status).toBe(409);
+      const pending = await databaseSnapshot(isolated.pool);
+      const query = new URLSearchParams({ state: url.searchParams.get("state")!, code: "synthetic-unused" });
+      const signedOut = await localGet(ca, "/api/integrations/ebay/callback?" + query);
+      expect(signedOut.status).toBe(409);
+      expect(signedOut.headers["set-cookie"]).toBeUndefined();
+      for (const phase of ["accepted-route-entered", "session-missing"]) {
+        const evidence = JSON.parse(await readFile(join(observation, `unbound-${phase}.json`), "utf8"));
+        expect(evidence).toEqual({ phase, at: expect.any(String) });
+      }
+      await expect(access(join(observation, "bound-state-consumed.json"))).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await databaseSnapshot(isolated.pool)).toEqual(pending);
     }
     await expect(access(env.SYNTHETIC_NEXT_PROVIDER_MARKER!)).rejects.toMatchObject({ code: "ENOENT" });
     expect(git(root, ["status", "--porcelain", "--untracked-files=no"])).toBe("");
