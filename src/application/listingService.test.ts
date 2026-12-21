@@ -40,10 +40,10 @@ it("rejects missing or stale edits", async () => {
 });
 it("passes validated reads, deletion and imports to the repository", async () => {
   const { repository, service } = setup();
-  await service.listListings(ownerId); await service.getListing(ownerId, "item"); await service.deleteListing(ownerId, "item");
+  await service.listListings(ownerId); await service.getListing(ownerId, "item"); await service.deleteListing(ownerId, "item", "2026-01-01T00:00:00.000Z");
   expect(repository.list).toHaveBeenCalledOnce();
   expect(repository.getById).toHaveBeenCalledWith(ownerId, "item");
-  expect(repository.delete).toHaveBeenCalledWith(ownerId, "item");
+  expect(repository.delete).toHaveBeenCalledWith(ownerId, "item", "2026-01-01T00:00:00.000Z");
   expect(await service.importListings(ownerId, [listingFixture()])).toEqual({ imported: 1, skipped: 0 });
 });
 it("validates inventory input and passes only the authenticated owner and normalized title/page", async () => {

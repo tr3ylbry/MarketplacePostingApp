@@ -5,7 +5,7 @@ import { deleteListingAction } from "../../../app/listings/actions";
 
 export const deleteListingPrompt = "Delete this local listing and its private photos? Marketplace drafts and listings will remain. Check them first because local links will be lost.";
 
-export function DeleteListingButton({ id, stayOnPage = false }: { id: string; stayOnPage?: boolean }) {
+export function DeleteListingButton({ id, version, stayOnPage = false }: { id: string; version: string; stayOnPage?: boolean }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -13,7 +13,7 @@ export function DeleteListingButton({ id, stayOnPage = false }: { id: string; st
     if (!window.confirm(deleteListingPrompt)) return;
     setPending(true); setError(null);
     try {
-      const result = await deleteListingAction(id);
+      const result = await deleteListingAction(id, version);
       if (!result.ok) { setError(result.error); return; }
       if (!stayOnPage) router.push("/listings");
       router.refresh();

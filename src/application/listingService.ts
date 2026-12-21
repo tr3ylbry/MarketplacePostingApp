@@ -39,8 +39,8 @@ export function createListingService(repository: ListingRepository, storage?: Im
       updated.images = current.images;
       return repository.update(ownerId, listingSchema.parse(updated), expectedUpdatedAt);
     },
-    async deleteListing(ownerId: OwnerId, id: string) {
-      const paths = await repository.delete(ownerIdSchema.parse(ownerId), idSchema.parse(id));
+    async deleteListing(ownerId: OwnerId, id: string, expectedUpdatedAt?: string) {
+      const paths = await repository.delete(ownerIdSchema.parse(ownerId), idSchema.parse(id), expectedUpdatedAt);
       if (storage && paths) await cleanupObjects(storage, paths);
     },
     async importListings(ownerId: OwnerId, input: unknown) {

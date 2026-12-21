@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import type { Listing, PlatformSiteKey } from "../../../domain/listing";
 import { createListingAction, updateListingAction, deleteListingAction } from "../../../app/listings/actions";
 import { deleteListingPrompt } from "./DeleteListingButton";
+import { needsReview } from "./ListingChanges";
 import { ListingForm } from "./ListingForm";
 import { MarketplacePicker } from "./MarketplacePicker";
 import { toDomainInput } from "../listingFormMapping";
@@ -16,13 +17,29 @@ export function ListingEditor({ initialListing }: { initialListing: Listing | nu
   const [platforms, setPlatforms] = useState<PlatformSiteKey[]>(initialListing?.selectedPlatforms ?? []);
   const [choosing, setChoosing] = useState(!initialListing);
   const [pending, setPending] = useState(false);
+  const [changingPhotos, setChangingPhotos] = useState(false);
+  const [latest, setLatest] = useState<Listing | null>(null);
+  function photoChanged(next: Listing) {
+    if (!listing || listing.id !== next.id) return;
+    if (needsReview(listing, next)) {
+      setListing({ ...listing, images: next.images });
+      setLatest(next);
+    } else {
+      setListing(next);
+      setLatest(null);
+    }
+  }
   const [error, setError] = useState<string | null>(null);
   async function save(input: CreateListingInput, exit = false) {
     setPending(true); setError(null);
     try {
       const payload = { ...toDomainInput(input, listing), imageNames: input.imageNames };
       const result = listing ? await updateListingAction(listing.id, payload, listing.updatedAt) : await createListingAction(payload);
-      if (!result.ok) { setError(result.error); return false; }
+      if (!result.ok) {
+        if (result.latest && result.latest.id === listing?.id) setLatest(result.latest);
+        else setError(result.error);
+        return false;
+      }
       setListing(result.data);
       if (exit) router.push("/listings");
       else if (!listing) router.replace(`/listings/${encodeURIComponent(result.data.id)}/edit`);
@@ -31,10 +48,10 @@ export function ListingEditor({ initialListing }: { initialListing: Listing | nu
     finally { setPending(false); }
   }
   async function remove(id: string) {
-    if (!window.confirm(deleteListingPrompt)) return;
+    if (!listing || listing.id !== id || !window.confirm(deleteListingPrompt)) return;
     setPending(true); setError(null);
     try {
-      const result = await deleteListingAction(id);
+      const result = await deleteListingAction(id, listing.updatedAt);
       if (!result.ok) { setError(result.error); return; }
       router.push("/listings"); router.refresh();
     } catch { setError("Could not delete the listing. Try again."); }
@@ -44,13 +61,18 @@ export function ListingEditor({ initialListing }: { initialListing: Listing | nu
   return <>
     {error ? <p role="alert">{error}</p> : null}
     {pending ? <p role="status">Saving changes…</p> : null}
-    <fieldset disabled={pending} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
-      <ListingForm listing={listing} mode={listing ? "edit" : "create"} initialSelectedPlatforms={platforms} hasSavedListings
+    <fieldset disabled={pending || changingPhotos} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+      <ListingForm listing={listing} latest={changingPhotos ? null : latest}
+        onReview={apply => {
+          if (apply && latest) setListing(latest);
+          setLatest(null);
+          setError(apply ? null : "Your edits are based on an older version. Save to review newer changes again.");
+        }} mode={listing ? "edit" : "create"} initialSelectedPlatforms={platforms} hasSavedListings
         onCreate={input => save(input)} onUpdate={(_id, input) => save(input)}
         onCreateAndExit={input => save(input, true)} onDelete={remove}
         onContinueToPreview={() => { if (listing) router.push(`/listings/${encodeURIComponent(listing.id)}`); }}
         onExitToHome={() => router.push("/listings")} onOpenManage={() => router.push("/listings")} onStartCreate={() => router.push("/listings/new")} />
     </fieldset>
-    {listing ? <ImageGallery listing={listing} onChange={setListing} disabled={pending} /> : null}
+    {listing ? <ImageGallery listing={listing} onChange={photoChanged} onChanging={setChangingPhotos} disabled={pending || !!latest} /> : null}
   </>;
 }

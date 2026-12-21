@@ -1043,3 +1043,9 @@ button:active:not(:disabled),
 .marketplace-preferences legend { font-weight: 700; }
 .marketplace-preferences label { display: flex; min-height: 36px; cursor: pointer; }
 .marketplace-preferences p { margin: 8px 0 0; }
+
+.listing-changes { overflow-wrap: anywhere; }
+.listing-changes .checkbox-row input { flex-shrink: 0; }
+.listing-changes .checkbox-row span { white-space: pre-wrap; }
+.bundle-parts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.bundle-parts p { flex-basis: 100%; margin: 0; }

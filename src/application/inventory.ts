@@ -9,7 +9,7 @@ export const inventoryQuerySchema = z.object({
   page: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).default(1),
 }).strict();
 export type InventoryQuery = z.infer<typeof inventoryQuerySchema>;
-export type ListingSummary = Pick<Listing, "id" | "title" | "askingPrice" | "status" | "condition" | "createdAt"> & { categoryLabel: string };
+export type ListingSummary = Pick<Listing, "id" | "title" | "askingPrice" | "status" | "condition" | "createdAt" | "updatedAt"> & { categoryLabel: string };
 export interface InventoryPage {
   items: ListingSummary[];
   query: string;

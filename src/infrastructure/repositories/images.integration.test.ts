@@ -364,3 +364,19 @@ it("cleanup leases exclude concurrent workers and retain a requeued entry on com
   expect(await db.select().from(schema.imageCleanup).where(eq(schema.imageCleanup.pathname, upload.pathname))).toEqual([]);
   expect(await db.select().from(schema.imageUploads).where(eq(schema.imageUploads.id, upload.id))).toEqual([]);
 });
+
+it("refuses stale deletion before touching stored or pending photos and permits a fresh decision", async () => {
+  const listing = await listings.create(a, listingFixture());
+  const image = await saved(a, listing.id);
+  const pending = await prepare(a, listing.id);
+  const manager = createListingService(listings, storage);
+  await expect(manager.deleteListing(a, listing.id, listing.updatedAt)).rejects.toThrow(/changed/);
+  const current = (await listings.getById(a, listing.id))!;
+  expect(current.images.map(item => item.id)).toEqual([image.id]);
+  expect(await repository.resolveUpload(a, listing.id, pending.id)).toBeTruthy();
+  expect(storage.deleted).toEqual([]);
+  expect(await db.select().from(schema.imageCleanup).where(eq(schema.imageCleanup.pathname, image.pathname))).toEqual([]);
+  await manager.deleteListing(a, listing.id, current.updatedAt);
+  expect(await listings.getById(a, listing.id)).toBeNull();
+  expect(storage.deleted.sort()).toEqual([image.pathname, pending.pathname].sort());
+});

@@ -82,7 +82,7 @@ it("applies identical owner/search predicates to count and page with no child hy
   statements.length = 0;
   const result = await repository.listInventory(owner, { query: "matching", page: 1 });
   expect(result.matchingCount).toBe(1); expect(result.items.map(item => item.id)).toEqual([listing.id]);
-  expect(Object.keys(result.items[0]).sort()).toEqual(["id", "title", "askingPrice", "status", "condition", "createdAt", "categoryLabel"].sort());
+  expect(Object.keys(result.items[0]).sort()).toEqual(["id", "title", "askingPrice", "status", "condition", "createdAt", "updatedAt", "categoryLabel"].sort());
   const selects = statements.filter(statement => statement.query.startsWith("select"));
   expect(selects).toHaveLength(2);
   for (const statement of selects) {

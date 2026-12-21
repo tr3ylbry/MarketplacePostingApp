@@ -9,9 +9,10 @@ Draft an item once, preview marketplace-specific fields, and explicitly create a
 ## One listing, several marketplaces
 
 1. Open a saved listing and choose **Edit listing**. Select the destinations for local previews and photo folders. Save changes before downloading. Switching destinations keeps the other fields, stored photos and existing marketplace links.
+   If another tab saved changes, **Review newer changes** lets you choose between competing edits. **Apply to editor** keeps the latest photos and combines unrelated edits. Save separately. Delete checks the version you saw and refuses stale requests. Unsaved edits remain in this tab only.
 2. **Marketplace progress** shows saved facts. The Reverb card distinguishes a saved draft, a missing listing, conflicting records and an uncertain creation. If a request may have reached Reverb, wait for it to settle and use **Refresh Reverb Status**. Never resolve uncertainty by making a duplicate.
 3. **Prepare eBay review** opens a local US offer preview. It does not check the seller or submit an offer. A separate, explicit readiness inspection is available on the preparation page. No automatic eBay photo transfer is enabled.
-4. For a manual handoff, check the copyable marketplace preview, then use **Download Photo Bundle**. Inspect files for personal details and embedded metadata before sharing. The bundle preserves original saved bytes. Only the selected marketplaces get folders. [Limits and recovery](docs/photo-bundles.md).
+4. For a manual handoff, check the copyable marketplace preview, then use **Download Photo Bundle**. Inspect files for personal details and embedded metadata before sharing. The bundle preserves original saved bytes. Only the selected marketplaces get folders. If the ZIP is too large, choose each numbered part separately. [Limits and recovery](docs/photo-bundles.md).
 5. Deleting a local listing removes local links. It does not remove remote drafts or listings. Review them first.
 
 See the [V1 release checklist](docs/v1-readiness.md). [Replay the two-marketplace workflow with synthetic data](docs/isolated-walkthrough.md#one-listing-across-two-marketplaces). The [disposable offer operator](docs/ebay-disposable-offer-operator.md) is isolated from this workflow and requires separate approval.

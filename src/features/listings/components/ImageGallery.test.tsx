@@ -149,3 +149,26 @@ it("keeps server-rendered photo controls disabled until hydration attaches their
     container.remove();
   }
 });
+
+it("downloads only the chosen part and drops the plan when saved inputs change", async () => {
+  const { create } = bundleBrowser();
+  const listing = bundleListing(4, 10 * 1024 * 1024);
+  listing.selectedPlatforms = ["ebay"];
+  const tail = listing.images[3];
+  if (tail.source.kind !== "vercel-blob") throw Error();
+  tail.source.size = 3 * 1024 * 1024;
+  const fetch = vi.fn(async () => new Response(new Uint8Array(3 * 1024 * 1024)));
+  vi.stubGlobal("fetch", fetch);
+  const view = render(<ImageGallery listing={listing} />);
+  fireEvent.click(screen.getByRole("button", { name: "Download Photo Bundle" }));
+  const part = await screen.findByRole("button", { name: /Download part 2 of 2/ });
+  expect(fetch).not.toHaveBeenCalled();
+  fireEvent.click(part);
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Part 2 of 2 prepared."));
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch).toHaveBeenCalledWith(`/api/listings/${listing.id}/images/${tail.id}`, expect.anything());
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(part).toHaveFocus();
+  view.rerender(<ImageGallery listing={{ ...listing, images: [tail] }} />);
+  expect(screen.queryByRole("button", { name: /Download part/ })).toBeNull();
+});

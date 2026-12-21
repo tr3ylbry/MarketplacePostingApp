@@ -2,7 +2,7 @@
 import { readStoredZip } from "../../test/readStoredZip";
 import { photoTargets } from "../../platforms/photoTargets";
 import type { Listing } from "../../domain/listing";
-import { BUNDLE_CHUNK_BYTES, MAX_BUNDLE_SOURCE_BYTES, MAX_BUNDLE_ZIP_BYTES, buildListingPhotoBundle, calculateZipLayout, planListingPhotoBundle } from "./photoBundle";
+import { BUNDLE_CHUNK_BYTES, MAX_BUNDLE_SOURCE_BYTES, MAX_BUNDLE_ZIP_BYTES, buildListingPhotoBundle, calculateZipLayout, planListingPhotoBundle, planPhotoBundleParts } from "./photoBundle";
 
 const all = photoTargets.map(target => target.key) as Listing["selectedPlatforms"];
 const listing = (selectedPlatforms: Listing["selectedPlatforms"] = ["ebay"], title = "Test Guitar") => ({ title, selectedPlatforms });
@@ -146,4 +146,34 @@ it("provides repeated real event-loop opportunities with the portable scheduler 
     await buildListingPhotoBundle(planListingPhotoBundle(listing(), photos(1, 4 * 1024 * 1024)), async photo => new ArrayBuffer(photo.size), { signal: signal() });
     expect(ticks).toBeGreaterThan(8);
   } finally { clearInterval(timer); }
+});
+
+it("plans explicit parts without dropping files, renumbering or exceeding either budget", () => {
+  const input = photos(40, 10 * 1024 * 1024);
+  const parts = planPhotoBundleParts(listing(all), input);
+  expect(parts).toHaveLength(19);
+  expect(parts.flatMap(part => part.photos)).toEqual(input.slice(0, 25));
+  const paths = parts.flatMap(part => part.entries.map(entry => new TextDecoder().decode(entry.path)));
+  expect(paths).toHaveLength(95);
+  for (const target of photoTargets) {
+    expect(paths.filter(path => path.includes("_" + target.folderLabel + "Photos/"))).toEqual(
+      input.slice(0, target.limit).map((photo, n) => `Test_Guitar_${target.folderLabel}Photos/${String(n + 1).padStart(2, "0")}_photo_${n}.jpg`));
+  }
+  for (const [n, part] of parts.entries()) {
+    expect(part.downloadName).toBe(`Test Guitar_PhotoBundle_part-${n + 1}-of-${parts.length}.zip`);
+    expect(part.sourceBytes).toBeLessThanOrEqual(MAX_BUNDLE_SOURCE_BYTES);
+    expect(part.layout.zipBytes).toBeLessThanOrEqual(MAX_BUNDLE_ZIP_BYTES);
+  }
+});
+
+it("keeps a fitting ZIP identical and produces self-contained later parts", async () => {
+  const input = [...photos(3, 10 * 1024 * 1024), { id: "tail", name: "tail.jpg", size: 3 * 1024 * 1024 }];
+  expect(planPhotoBundleParts(listing(), input.slice(0, 3))).toEqual([planListingPhotoBundle(listing(), input.slice(0, 3))]);
+  const parts = planPhotoBundleParts(listing(), input);
+  expect(parts).toHaveLength(2);
+  const read = vi.fn(async (photo: { size: number }) => new ArrayBuffer(photo.size));
+  const zip = await buildListingPhotoBundle(parts[1], read, { signal: signal() });
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(read.mock.calls[0][0]).toEqual(input[3]);
+  expect(readStoredZip(Buffer.from(await zip.arrayBuffer())).map(entry => entry.path)).toEqual(["Test_Guitar_eBayPhotos/04_tail.jpg"]);
 });

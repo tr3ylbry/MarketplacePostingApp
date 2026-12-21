@@ -55,7 +55,7 @@ export function ListingDashboard({ inventory, query, error, invalidSearch = fals
               <p>{getListingAgeLabel(listing.createdAt)}</p>
               <div className="listing-card-actions">
                 <Link className="secondary-button" prefetch={false} href={`/listings/${encodeURIComponent(listing.id)}/edit`}>Edit</Link>
-                <DeleteListingButton id={listing.id} stayOnPage />
+                <DeleteListingButton id={listing.id} version={listing.updatedAt} stayOnPage />
               </div>
             </article>)}
           </div>

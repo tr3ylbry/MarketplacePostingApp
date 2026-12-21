@@ -9,16 +9,16 @@ afterEach(() => vi.restoreAllMocks());
 
 it.each([false, true])("preserves ordinary redirect behavior or refreshes the current inventory location (%s)", async stayOnPage => {
   vi.mocked(deleteListingAction).mockResolvedValue({ ok: true, data: undefined });
-  render(<DeleteListingButton id="owned-id" stayOnPage={stayOnPage} />);
+  render(<DeleteListingButton id="owned-id" version="2026-01-01T00:00:00.000Z" stayOnPage={stayOnPage} />);
   fireEvent.click(screen.getByRole("button", { name: "Delete" }));
   await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
-  expect(deleteListingAction).toHaveBeenCalledWith("owned-id");
+  expect(deleteListingAction).toHaveBeenCalledWith("owned-id", "2026-01-01T00:00:00.000Z");
   if (stayOnPage) expect(push).not.toHaveBeenCalled(); else expect(push).toHaveBeenCalledWith("/listings");
 });
 
 it("keeps confirmation and recoverable error behavior", async () => {
   vi.mocked(window.confirm).mockReturnValueOnce(false);
-  render(<DeleteListingButton id="owned-id" stayOnPage />);
+  render(<DeleteListingButton id="owned-id" version="2026-01-01T00:00:00.000Z" stayOnPage />);
   fireEvent.click(screen.getByRole("button", { name: "Delete" }));
   expect(deleteListingAction).not.toHaveBeenCalled();
   vi.mocked(deleteListingAction).mockResolvedValue({ ok: false, error: "Deletion failed. Try again." });

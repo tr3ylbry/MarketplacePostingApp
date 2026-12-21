@@ -55,7 +55,7 @@ export class DrizzleListingRepository implements ListingRepository {
       // OFFSET is derived only after the matching count clamps the validated request.
       const rows = await tx.select({
         id: listings.id, title: listings.title, askingPriceAmount: listings.askingPriceAmount, currency: listings.currency,
-        status: listings.status, condition: listings.condition, createdAt: listings.createdAt,
+        status: listings.status, condition: listings.condition, createdAt: listings.createdAt, updatedAt: listings.updatedAt,
         categoryLabel: sql<string>`coalesce(nullif(${listings.marketplaceDetails}->>'ebayCategory', ''),
           nullif(${listings.marketplaceDetails}->>'offerupCategory', ''), nullif(${listings.marketplaceDetails}->>'facebookCategory', ''),
           nullif(${listings.marketplaceDetails}->>'craigslistCategory', ''), nullif(${listings.marketplaceDetails}->>'reverbCategory', ''), 'No Category')`,
@@ -63,7 +63,7 @@ export class DrizzleListingRepository implements ListingRepository {
         .limit(INVENTORY_PAGE_SIZE).offset((page - 1) * INVENTORY_PAGE_SIZE);
       return { items: rows.map(row => ({ id: row.id, title: row.title,
         askingPrice: moneySchema.parse({ amount: Number(row.askingPriceAmount), currency: row.currency }),
-        status: row.status, condition: row.condition, createdAt: new Date(row.createdAt).toISOString(), categoryLabel: row.categoryLabel,
+        status: row.status, condition: row.condition, createdAt: new Date(row.createdAt).toISOString(), updatedAt: new Date(row.updatedAt).toISOString(), categoryLabel: row.categoryLabel,
       })), query, page, pageSize: INVENTORY_PAGE_SIZE, totalPages, matchingCount: total };
     }, { isolationLevel: "repeatable read", accessMode: "read only" });
   }
@@ -92,10 +92,13 @@ export class DrizzleListingRepository implements ListingRepository {
     return listing;
   }
 
-  async delete(ownerId: OwnerId, id: string) {
+  async delete(ownerId: OwnerId, id: string, expectedUpdatedAt?: string) {
     ownerIdSchema.parse(ownerId);
     return this.db.transaction(async tx => {
-      await lockOwnedListing(tx, ownerId, id);
+      const current = await lockOwnedListing(tx, ownerId, id);
+      if (expectedUpdatedAt !== undefined && new Date(current.updatedAt).toISOString() !== expectedUpdatedAt) {
+        throw new ListingConflictError();
+      }
       const images = await tx.select({ pathname: listingImages.pathname, providerRetainUntil: listingImages.providerRetainUntil }).from(listingImages).where(eq(listingImages.listingId, id));
       const pending = await tx.select({ pathname: schema.imageUploads.pathname }).from(schema.imageUploads).where(eq(schema.imageUploads.listingId, id));
       const paths = [...images, ...pending.map(image => ({ ...image, providerRetainUntil: null }))]
