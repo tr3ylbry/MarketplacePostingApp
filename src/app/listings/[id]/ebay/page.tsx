@@ -1,3 +1,4 @@
+import { OfferSimulation } from "@ebay-offer-simulation";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser } from "../../../../auth/session";
@@ -24,6 +25,7 @@ export default async function EbayPreparationPage({ params }: { params: Promise<
     const connected = status.state === "connected" || status.state === "expired";
     const reviewKey = id + ":" + listing.updatedAt + ":" + status.state + ":" + status.connectedAt;
     preparation = <>
+      {connected && <OfferSimulation listingId={id} version={listing.updatedAt} />}
       <EbayPreparation key={reviewKey} listingId={id} version={listing.updatedAt} brand={listing.attributes.brand}
         model={listing.attributes.model} connected={connected} />
       <EbaySellerReadiness key={reviewKey} listingId={id} version={listing.updatedAt} connected={connected} authorized={status.readinessAuthorized} />

@@ -3,7 +3,7 @@ import { ebaySku } from "./ebayPreparationMapping";
 
 // A projection of an already owner-scoped, saved listing. Never accept this
 // back as authority to write, or use a minimal item to replace an existing SKU.
-export function planUnpublishedOffer(listing: Listing) {
+export function planUnpublishedOffer(listing: Pick<Listing, "id" | "status" | "title" | "updatedAt" | "marketplaceListings">) {
   const closed = {
     environment: "sandbox", listingVersion: listing.updatedAt,
     canStage: false, canCreateOffer: false, canPublish: false, canDelete: false,

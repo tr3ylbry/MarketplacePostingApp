@@ -437,3 +437,64 @@ test("keyboard and mobile local walkthrough with simulated providers", async ({ 
     }
   }
 });
+
+test("simulate unpublished offers, recover by saved ID and hold an unknown creation", async ({ page, context, request }) => {
+  const { listingFixture } = await import("../src/test/fixtures");
+  const { DrizzleListingRepository } = await import("../src/infrastructure/repositories/drizzleListingRepository");
+  const { drizzle } = await import("drizzle-orm/node-postgres");
+  const schema = await import("../src/infrastructure/db/schema");
+  const repository = new DrizzleListingRepository(drizzle(pool, { schema }));
+  const stats = async () => (await request.get("http://127.0.0.1:4313/stats", { headers: { "x-test-secret": process.env.TEST_EBAY_SECRET! } })).json();
+  const blocked: string[] = [];
+  await context.route("**/*", route => {
+    const url = new URL(route.request().url());
+    if (url.origin === "http://127.0.0.1:3100") return route.continue();
+    blocked.push("unexpected external request");
+    return route.abort();
+  });
+  await page.route("https://auth.sandbox.ebay.com/oauth2/authorize?**", async route => {
+    const state = new URL(route.request().url()).searchParams.get("state");
+    await route.fulfill({ status: 302, headers: { location: `http://127.0.0.1:3100/api/integrations/ebay/callback?state=${state}&code=seller-a` }, body: "" });
+  });
+  await page.goto("/settings/integrations/ebay");
+  await page.getByRole("button", { name: "Connect eBay Sandbox", exact: true }).click();
+  await expect(page.getByText("Connected", { exact: true })).toBeVisible();
+  const before = await stats();
+  const section = page.getByRole("region", { name: "Unpublished offer simulation" });
+  await page.setViewportSize({ width: 360, height: 800 });
+  for (const scenario of ["lose-readback", "create", "lose-create"]) {
+    const draft = await repository.create(owner, listingFixture());
+    await page.goto(`/listings/${draft.id}/ebay`);
+    await expect(section).toHaveCount(0);
+    await pool.query("INSERT INTO offer_test.enabled_drafts VALUES ($1,$2)", [draft.id, owner]);
+    await page.goto(`/listings/${draft.id}/ebay`);
+    await section.getByLabel("Test scenario").selectOption(scenario);
+    await section.getByRole("button", { name: "Create simulated offer" }).click();
+    if (scenario === "lose-create") {
+      await expect(section.getByText(/Outcome uncertain/)).toBeVisible();
+      await page.reload();
+      await expect(section.getByText(/Creation and removal are blocked/)).toBeVisible();
+      await expect(section.getByRole("button")).toHaveCount(1);
+      await section.getByRole("button", { name: "Inspect test records" }).click();
+      await expect(section.getByText(/No offer ID was saved/)).toBeVisible();
+      await expect(section.getByText(/Ownership is unproven/)).toBeVisible();
+      await page.reload();
+      await expect(section.getByText(/Creation and removal are blocked/)).toBeVisible();
+      await expect(section.getByText(/Ownership is unproven/)).toHaveCount(0);
+    } else {
+      if (scenario === "lose-readback") {
+        await expect(section.getByRole("status")).toContainText("Verification interrupted");
+        await page.reload();
+        await section.getByRole("button", { name: "Verify saved offer" }).press("Enter");
+      }
+      await expect(section.getByRole("status")).toContainText("verified as unpublished");
+      await section.getByRole("button", { name: "Remove simulated offer and item" }).click();
+      await expect(section.getByRole("status")).toContainText("History retained");
+      await page.reload();
+      await expect(section.getByRole("button")).toHaveCount(0);
+    }
+    expect(await repository.getById(owner, draft.id)).toEqual(draft);
+  }
+  expect(await stats()).toEqual(before);
+  expect(blocked).toEqual([]);
+});

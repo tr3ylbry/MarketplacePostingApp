@@ -1,6 +1,7 @@
 {
   "compilerOptions": {
     "paths": {
+      "@ebay-offer-simulation": ["./src/features/ebay/OfferSimulation.tsx"],
       "@ebay-media": ["./src/infrastructure/ebay/mediaRuntime.ts"],
       "@ebay-readiness": ["./src/infrastructure/ebay/readinessGateway.ts"],
       "@ebay-metadata": ["./src/infrastructure/ebay/metadataGateway.ts"],
