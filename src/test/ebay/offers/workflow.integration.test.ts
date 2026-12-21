@@ -34,6 +34,7 @@ async function fixture() {
     accessExpiresAt: later.toISOString(), refreshExpiresAt: later.toISOString(),
   });
   const listing = await listings.create(owner, listingFixture());
+  await db.execute(sql`INSERT INTO offer_test.enabled_drafts VALUES (${listing.id}, ${owner})`);
   const sim = simulateOffers(db, name, actor, listing.id, listing.updatedAt);
   const form = (await sim.review())!;
   const history = async () => (await db.execute(sql`
@@ -90,6 +91,7 @@ it("preserves a colliding item without inserting an offer", async () => {
   await db.execute(sql`INSERT INTO offer_test.items VALUES (${seller},${ebaySku(listing.id)},${randomUUID()},'{"original":true}')`);
   await sim.run(form, "create");
   expect(await history()).toEqual(["item-intent","review"]);
+  expect(await sim.inspect((await sim.review())!)).toEqual({ creation: "no-intent", item: "different", offer: "absent" });
   expect(await counts()).toEqual({ items: 1, offers: 0 });
   expect((await db.execute(sql`SELECT body FROM offer_test.items WHERE seller=${seller}`)).rows[0].body).toEqual({ original: true });
 });
@@ -192,4 +194,53 @@ it("does not create from a review that expired while waiting on the listing", as
   }
   expect(await history()).toEqual([]);
   expect(await counts()).toEqual({ items: 0, offers: 0 });
+});
+
+it("inspects an unpublished candidate after a lost response without adopting it, exposing IDs or altering history", async () => {
+  const { sim, form, history, counts, actor, listing } = await fixture();
+  expect(await sim.inspect(form)).toBeNull();
+  await sim.run(form, "lose-create");
+  const held = (await sim.review())!;
+  const before = await history();
+  const report = { creation: "unknown", item: "consistent", offer: "candidate" };
+  expect(await sim.inspect(held)).toEqual(report);
+  expect(await sim.inspect(held)).toEqual(report);
+  expect(await sim.inspect({ ...held, until: 1 })).toBeNull();
+  expect(await sim.inspect(form)).toBeNull();
+  const other = await fixture();
+  expect(await simulateOffers(isolated.db, name, other.actor, listing.id, listing.updatedAt).inspect(held)).toBeNull();
+  expect(await sim.inspect({ ...held, binding: other.form.binding })).toBeNull();
+  expect(await sim.review()).toMatchObject({ step: "review" });
+  expect(await history()).toEqual(before);
+  expect(await counts()).toEqual({ items: 1, offers: 1 });
+  await isolated.db.execute(sql`UPDATE sessions SET expires_at=clock_timestamp() WHERE id=${actor.sessionId}`);
+  expect(await sim.inspect(held)).toBeNull();
+});
+
+it("a later matching or empty observation cannot resolve conflicting saved evidence", async () => {
+  const { sim, seller, form, history } = await fixture();
+  const { db } = isolated;
+  await sim.run(form, "lose-readback");
+  const saved = (await sim.review())!;
+  await db.execute(sql`UPDATE offer_test.offers SET status='PUBLISHED' WHERE seller=${seller}`);
+  await sim.run(saved, "recover");
+  const held = (await sim.review())!;
+  expect(await sim.inspect(held)).toEqual({ creation: "saved", item: "consistent", offer: "unsafe-status" });
+  await db.execute(sql`UPDATE offer_test.offers SET status='UNPUBLISHED' WHERE seller=${seller}`);
+  expect((await sim.inspect(held))?.offer).toBe("known");
+  await db.execute(sql`UPDATE offer_test.offers SET id=${randomUUID()} WHERE seller=${seller}`);
+  expect((await sim.inspect(held))?.offer).toBe("different");
+  await db.execute(sql`DELETE FROM offer_test.offers WHERE seller=${seller}`);
+  await db.execute(sql`DELETE FROM offer_test.items WHERE seller=${seller}`);
+  expect(await sim.inspect(held)).toEqual({ creation: "saved", item: "absent", offer: "absent" });
+  await sim.run(form, "create");
+  expect(await history()).toEqual(["item-intent","offer-intent","created","review"]);
+});
+
+it("blocks stale actions after the test runner withdraws draft eligibility", async () => {
+  const { sim, form, history, listing } = await fixture();
+  await isolated.db.execute(sql`DELETE FROM offer_test.enabled_drafts WHERE listing_id=${listing.id}`);
+  expect(await sim.review()).toBeNull();
+  await sim.run(form, "create");
+  expect(await history()).toEqual([]);
 });

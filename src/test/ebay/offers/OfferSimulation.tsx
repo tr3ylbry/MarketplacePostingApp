@@ -4,6 +4,7 @@ import { requireEbaySession } from "../../../auth/ebaySession";
 import { getDatabase } from "../../../infrastructure/db/client";
 import { simulationDatabaseUrl } from "./database";
 import { simulateOffers } from "./workflow";
+import { InspectOffer } from "./InspectOffer";
 import { SimulationSubmit } from "./SimulationSubmit";
 
 async function workflow(listingId: string, version: string) {
@@ -13,6 +14,14 @@ async function workflow(listingId: string, version: string) {
 
 export async function OfferSimulation({ listingId, version }: { listingId: string; version: string }) {
   const review = await (await workflow(listingId, version)).review();
+
+  if (!review) return null;
+
+  async function inspect() {
+    "use server";
+    if (!review) return null;
+    return (await workflow(listingId, version)).inspect(review);
+  }
 
   async function submit(data: FormData) {
     "use server";
@@ -47,8 +56,9 @@ export async function OfferSimulation({ listingId, version }: { listingId: strin
         <SimulationSubmit label="Remove simulated offer and item" />
       </> : review?.step === "removed" ?
         <p role="status">Simulated offer and item removed. History retained.</p> :
-        <p role="status">{review ? "Outcome uncertain. Review the test records. Creation and removal are blocked." :
-          "Simulation unavailable. Review the saved draft, session and test connection."}</p>}
+        <p role="status">Outcome uncertain. Review the test records. Creation and removal are blocked.</p>}
     </form>
+    {review && (review.step === "review" || review.step.endsWith("-intent")) &&
+      <InspectOffer key={review.step} inspect={inspect} />}
   </section>;
 }

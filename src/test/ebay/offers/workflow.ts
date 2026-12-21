@@ -4,7 +4,7 @@ import { validEbayScopes } from "../../../application/ebayConnection";
 import { inventoryDigest } from "../../../application/ebayInventoryPersistence";
 import { planUnpublishedOffer } from "../../../application/ebayUnpublishedOffer";
 import { isolated, type Database } from "./database";
-import { insertItem, insertOffer, matches, removePair, type Fixture } from "./provider";
+import { insertItem, insertOffer, inspectPair, matches, removePair, type Fixture } from "./provider";
 
 type Actor = { owner: string; sessionId: string };
 type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -25,6 +25,11 @@ export function simulateOffers(db: Database, name: string, actor: Actor, listing
       await isolated(tx, name);
       await tx.execute(sql`SET LOCAL lock_timeout = '3s'`);
       const { owner, sessionId } = actor;
+      // Opt-in belongs to the test runner. Normal readiness fixtures and
+      // ordinary app-created drafts cannot enable this through a form.
+      const enabled = await tx.execute(sql`SELECT 1 FROM offer_test.enabled_drafts
+        WHERE listing_id=${listingId} AND owner_id=${owner} FOR SHARE`);
+      if (enabled.rowCount !== 1) return null;
       const listing = (await tx.execute(sql`
         SELECT title FROM listings WHERE id=${listingId} AND owner_id=${owner}
           AND updated_at=${version}::timestamptz AND status='draft' FOR UPDATE`)).rows[0];
@@ -114,5 +119,13 @@ export function simulateOffers(db: Database, name: string, actor: Actor, listing
     });
   }
 
-  return { review, run };
+  async function inspect(form: Review) {
+    if (form.step !== "review" && !form.step.endsWith("-intent")) return null;
+    return locked(async (tx, s) => {
+      if (s.binding !== form.binding || s.step !== form.step) return null;
+      return inspectPair(tx, s);
+    }, form.until);
+  }
+
+  return { review, run, inspect };
 }

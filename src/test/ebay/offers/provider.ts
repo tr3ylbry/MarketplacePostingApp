@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import type { planUnpublishedOffer } from "../../../application/ebayUnpublishedOffer";
@@ -52,3 +53,36 @@ export async function removePair(tx: Tx, fixture: Fixture, id: string) {
   if (offer.rowCount !== 1 || item.rowCount !== 1) throw new Error("Test pair changed.");
   return true;
 }
+
+// One read under one statement snapshot. The test provider enforces one
+// item and at most one offer per seller/SKU. No raw reference or payload
+// leaves this function, including when either record has been replaced.
+export async function inspectPair(tx: Tx, { attempt, seller, plan }: Fixture) {
+  const result = await tx.execute(sql`
+    SELECT
+      CASE WHEN h.offer_id IS NOT NULL THEN 'saved'
+           WHEN intent.attempt IS NOT NULL THEN 'unknown' ELSE 'no-intent' END AS creation,
+      CASE WHEN i.sku IS NULL THEN 'absent'
+           WHEN i.attempt=${attempt} AND i.body=${JSON.stringify(plan.item.fields)}::jsonb THEN 'consistent'
+           ELSE 'different' END AS item,
+      CASE WHEN o.id IS NULL THEN 'absent'
+           WHEN o.status<>'UNPUBLISHED' THEN 'unsafe-status'
+           WHEN o.body<>${JSON.stringify(plan.offer)}::jsonb OR o.attempt<>${attempt} THEN 'different'
+           WHEN h.offer_id IS NULL THEN 'candidate'
+           WHEN h.offer_id=o.id THEN 'known'
+           ELSE 'different' END AS offer
+    FROM offer_test.attempts a
+    LEFT JOIN offer_test.history intent ON intent.attempt=a.id AND intent.step='offer-intent'
+    LEFT JOIN offer_test.history h ON h.attempt=a.id AND h.step='created'
+    LEFT JOIN offer_test.items i USING (seller, sku)
+    LEFT JOIN offer_test.offers o USING (seller, sku)
+    WHERE a.id=${attempt} AND a.seller=${seller} AND a.sku=${plan.offer.sku}`);
+  return inspection.parse(result.rows[0]);
+}
+
+const inspection = z.strictObject({
+  creation: z.enum(["no-intent", "unknown", "saved"]),
+  item: z.enum(["absent", "consistent", "different"]),
+  offer: z.enum(["absent", "unsafe-status", "different", "candidate", "known"]),
+});
+export type Inspection = z.infer<typeof inspection>;

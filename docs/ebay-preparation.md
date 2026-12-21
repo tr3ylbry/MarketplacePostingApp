@@ -37,13 +37,15 @@ npm run test:integration -- src/test/ebay/offers/workflow.integration.test.ts
 npm run test:e2e -- e2e/ebay.spec.ts -g 'simulate unpublished' --headed
 ```
 
-The browser test signs in a temporary owner, intercepts the external authorization navigation locally, and uses three separate saved drafts. Each starts on **Prepare eBay review**. In **Unpublished offer simulation**, select a scenario and choose **Create simulated offer**.
+The browser test signs in a temporary owner, intercepts the external authorization navigation locally, and registers three generated drafts directly in the disposable test schema. Other drafts cannot access these controls, even in a test build. Each starts on **Prepare eBay review**. In **Unpublished offer simulation**, select a scenario and choose **Create simulated offer**.
 
 | Scenario | What the simulator records | What to do next |
 | --- | --- | --- |
 | Normal creation | An item, the ID returned by creation and a matching unpublished observation | Choose **Remove simulated offer and item**. The draft and test history remain. |
 | Interrupted verification | The offer ID survived, but verification did not complete | Reload and choose **Verify saved offer**. Only a read of that exact test record is allowed. |
-| Lost creation response | An offer exists in the provider simulator, with no ID acknowledged to the local workflow | Stop for review. Matching the SKU alone cannot resolve ownership. No retry, adoption or removal is available. |
+| Lost creation response | An offer exists in the provider simulator, with no ID acknowledged to the local workflow | Choose **Inspect test records**. Matching the SKU alone cannot resolve ownership. No retry, adoption or removal is available. |
+
+When an outcome requires review, **Inspect test records** compares the creation history with the current simulated item and offer in one database snapshot. It reports only bounded categories. A matching candidate without a recorded ID stays unproven. Later changes, including an empty result or an apparent match after a conflict, never release the hold. Reloading clears the displayed inspection. The simulator permits one offer per seller and SKU. This does not model a real paginated offer collection or establish that other listings are absent.
 
 The [test setup](../scripts/prepare-offer-simulation.ts) installs a separate `offer_test` schema only in disposable databases. It contains synthetic records, including the generated draft title. Discard that test database when done. There is no production migration. The simulator models no actual seller grant, listing fees, validation by eBay or publishing. No normal item, media or publication ledger authorizes or records these actions.
 

@@ -465,13 +465,22 @@ test("simulate unpublished offers, recover by saved ID and hold an unknown creat
   for (const scenario of ["lose-readback", "create", "lose-create"]) {
     const draft = await repository.create(owner, listingFixture());
     await page.goto(`/listings/${draft.id}/ebay`);
+    await expect(section).toHaveCount(0);
+    await pool.query("INSERT INTO offer_test.enabled_drafts VALUES ($1,$2)", [draft.id, owner]);
+    await page.goto(`/listings/${draft.id}/ebay`);
     await section.getByLabel("Test scenario").selectOption(scenario);
     await section.getByRole("button", { name: "Create simulated offer" }).click();
     if (scenario === "lose-create") {
-      await expect(section.getByRole("status")).toContainText("Outcome uncertain");
+      await expect(section.getByText(/Outcome uncertain/)).toBeVisible();
       await page.reload();
-      await expect(section.getByRole("status")).toContainText("Creation and removal are blocked");
-      await expect(section.getByRole("button")).toHaveCount(0);
+      await expect(section.getByText(/Creation and removal are blocked/)).toBeVisible();
+      await expect(section.getByRole("button")).toHaveCount(1);
+      await section.getByRole("button", { name: "Inspect test records" }).click();
+      await expect(section.getByText(/No offer ID was saved/)).toBeVisible();
+      await expect(section.getByText(/Ownership is unproven/)).toBeVisible();
+      await page.reload();
+      await expect(section.getByText(/Creation and removal are blocked/)).toBeVisible();
+      await expect(section.getByText(/Ownership is unproven/)).toHaveCount(0);
     } else {
       if (scenario === "lose-readback") {
         await expect(section.getByRole("status")).toContainText("Verification interrupted");
