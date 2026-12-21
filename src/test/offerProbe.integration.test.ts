@@ -18,6 +18,7 @@ const forbidden = vi.hoisted(() => vi.fn(() => { throw Error("External request f
 vi.mock("node:https", async importOriginal => ({ ...await importOriginal<typeof import("node:https")>(), request: forbidden }));
 vi.mock("@vercel/blob", () => forbidden());
 const pin = inventoryDigest("TESTUSER_offline");
+const stablePin = inventoryDigest("ebay-sandbox-eias-v1\0synthetic-stable-identity");
 const identity = '<GetUserResponse xmlns="urn:ebay:apis:eBLBaseComponents"><Ack>Success</Ack><User><UserID>TESTUSER_offline</UserID><EIASToken>synthetic-stable-identity</EIASToken></User></GetUserResponse>';
 const json = (value: unknown, status = 200): Reply => ({ status, mime: "application/json", bytes: Buffer.from(JSON.stringify(value)) });
 const grant = { access_token: "example-opaque", token_type: "Bearer", expires_in: 3600, scope: scopes.join(" ") };
@@ -53,7 +54,7 @@ async function fixture() {
   const actor = (await reader.sessionFromHeaders(login.headers))!;
   expect(actor.ownerId).toBe(user.id);
   const listing = randomUUID(), plan = draft(listing, new Date().toISOString());
-  const settings = { database: databaseName, listing, plan, githubPin: inventoryDigest("991"), sellerPin: pin,
+  const settings = { database: databaseName, listing, plan, githubPin: inventoryDigest("991"), sellerPin: pin, stablePin,
     seal: inventoryDigest("test"), expires: Date.now()+900000, config: ebayConfig(env) };
   const replies = [json(grant), { status: 200, mime: "text/xml", bytes: Buffer.from(identity) },
     json({ sellerRegistrationCompleted: true }), json({ programs: [{ programType: "SELLING_POLICY_MANAGEMENT" }] }),
@@ -129,7 +130,20 @@ it("drives the signed browser flow, returns bounded facts, preserves one attempt
   await expect(install(database.db,databaseName)).rejects.toThrow();
 });
 
+it("accepts only the display prefix difference for the same preverified seller", async () => {
+  const f = await fixture();
+  f.replies[1].bytes = Buffer.from(identity.replace("TESTUSER_", "testuser_"));
+  await f.probe.callback(f.actor, await f.start(), "fake-code", f.signal);
+  expect(f.probe.report().phase).toBe("armed");
+  expect(f.requests).toHaveLength(4);
+  expect((await database.pool.query("SELECT seller FROM offer_probe.outcome WHERE slot=2")).rows).toEqual([{ seller: stablePin }]);
+  expect(JSON.stringify(f.probe.report())).not.toMatch(/testuser_|synthetic-stable-identity/i);
+  f.probe.halt();
+});
+
 it.each<[number, Reply]>([
+  [2,{status:200,mime:"text/xml",bytes:Buffer.from(identity.replace("synthetic-stable-identity","different-stable-identity"))}],
+  [2,{status:200,mime:"text/xml",bytes:Buffer.from(identity.replace("TESTUSER_offline","testuser_Offline"))}],
   [1,json({...grant,scope:"incorrect"})],
   [2,{status:200,mime:"text/xml",bytes:Buffer.from(identity.replace("offline","wrong"))}],
   [2,{status:200,mime:"text/xml",bytes:Buffer.from(identity.replace("Success","Warning"))}],
@@ -199,13 +213,17 @@ it("retains an unacknowledged intent when saving the offer ID fails", async () =
 
 it("enforces reviewed checkout and loopback settings before activation", () => {
   const now=Date.now(), pins={ mode:"one-disposable-offer-v1",head:"a".repeat(40),tree:"b".repeat(40),
-    lockfile:"c".repeat(64),githubPin:"d".repeat(64),sellerPin:pin,configuration:"e".repeat(64),
+    lockfile:"c".repeat(64),githubPin:"d".repeat(64),sellerPin:pin,stablePin,configuration:"e".repeat(64),
     database:"mpa_offer_"+"f".repeat(24),listing:randomUUID(),version:new Date(now).toISOString(),
     expires:now+600000,exclusiveSeller:true,residualsAccepted:true,ceiling:9 };
   const text=JSON.stringify(pins), bytes=Buffer.from(text);
   expect(verifyActivation(bytes,inventoryDigest(text),now)).toEqual(pins);
   expect(()=>verifyActivation(bytes,"0".repeat(64),now)).toThrow();
   expect(()=>verifyActivation(bytes,inventoryDigest(text),pins.expires)).toThrow();
+  for (const stablePin of [undefined, "", "malformed", pins.sellerPin, pins.githubPin]) {
+    const invalid = JSON.stringify({ ...pins, stablePin });
+    expect(() => verifyActivation(Buffer.from(invalid), inventoryDigest(invalid), now)).toThrow();
+  }
   const base="postgresql://fixture:synthetic@127.0.0.1:60001/"+pins.database;
   function check(value:string) { destination({NODE_ENV:"development",BETTER_AUTH_URL:LOCAL_ORIGIN,DATABASE_URL:value},pins.database); }
   expect(()=>check(base)).not.toThrow();

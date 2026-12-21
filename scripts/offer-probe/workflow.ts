@@ -1,19 +1,20 @@
 import { randomBytes } from "node:crypto";
 import type { EbayConfig } from "../../src/application/ebayConnection";
 import { inventoryDigest } from "../../src/application/ebayInventoryPersistence";
-import { accept, requestFor, scopes, slots } from "./contract";
+import { accept, requestFor, scopes, slots, type SellerPins } from "./contract";
 import { journal, type Actor, type Context } from "./journal";
 import type { Observation, Send } from "./transport";
 
 type Phase = "ready" | "starting" | "consent" | "checking" | "armed" | "running" | "observed" | "stopped";
 type Entry = Observation & { slot: number; committed: boolean | "unknown"; accepted: boolean; recorded: boolean };
 export type Settings = Pick<Context, "database" | "expires" | "githubPin" | "listing" | "plan"> &
-  { seal: string; sellerPin: string; config: EbayConfig };
+  SellerPins & { seal: string; config: EbayConfig };
 
 export function offerProbe(db: Parameters<typeof journal>[0], settings: Settings, send: Send, verifySource: () => void) {
-  const { config, sellerPin } = settings;
+  const { config, sellerPin, stablePin } = settings;
+  const pins = { sellerPin, stablePin };
   const ctx: Context = { ...settings, binding: inventoryDigest(JSON.stringify([
-    settings.seal, config.fingerprint, sellerPin, scopes, settings.plan,
+    settings.seal, config.fingerprint, sellerPin, stablePin, scopes, settings.plan,
   ])) };
   const ledger = journal(db, ctx);
   const entries: Entry[] = [];
@@ -83,7 +84,7 @@ export function offerProbe(db: Parameters<typeof journal>[0], settings: Settings
         // Await transport settlement even on cancellation. No lock across I/O.
         const reply = await send(call, signal, entry);
         if (!entry.settled || entry.dispatch !== "sent" || entry.status !== reply.status) throw Error();
-        Object.assign(ctx, accept(key, reply, ctx.plan, started, sellerPin, ctx.reference));
+        Object.assign(ctx, accept(key, reply, ctx.plan, started, pins, ctx.reference));
         parsed = true;
       } finally {
         const ok = () => parsed && valid(actor, signal) && Date.now() - started < span;
