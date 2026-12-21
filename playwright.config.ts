@@ -26,7 +26,7 @@ export default defineConfig({
     env: { MARKETPLACE_TEST_BUILD: "1", TEST_STORAGE_SECRET: process.env.TEST_STORAGE_SECRET },
     reuseExistingServer: false,
   }, {
-    command: "npm run db:migrate && npm run build && npm run start -- --port 3100",
+    command: "npm run db:migrate && npx tsx scripts/prepare-offer-simulation.ts && npm run build && npm run start -- --port 3100",
     url: "http://127.0.0.1:3100/sign-in", reuseExistingServer: false,
     env: { MARKETPLACE_TEST_BUILD: "1", REVERB_ENVIRONMENT: "sandbox", REVERB_CREDENTIAL_ENCRYPTION_KEY: process.env.REVERB_CREDENTIAL_ENCRYPTION_KEY, TEST_REVERB_SECRET: process.env.TEST_REVERB_SECRET, EBAY_CREDENTIAL_ENCRYPTION_KEY: process.env.EBAY_CREDENTIAL_ENCRYPTION_KEY, TEST_EBAY_SECRET: process.env.TEST_EBAY_SECRET, TEST_DATABASE_URL: databaseUrl, TEST_STORAGE_SECRET: process.env.TEST_STORAGE_SECRET, DATABASE_URL: databaseUrl, BETTER_AUTH_URL: "http://127.0.0.1:3100", BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET, GITHUB_CLIENT_ID: "test-placeholder", GITHUB_CLIENT_SECRET: "test-placeholder" }, timeout: 180000,
   }],

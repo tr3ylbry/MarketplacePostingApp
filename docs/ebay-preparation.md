@@ -28,6 +28,29 @@ The [synthetic comparison](../src/test/ebay/unpublishedOfferObservation.ts) requ
 
 For the next decision, require a documented way to prevent replacement or review a distinct risk policy limited to a disposable seller account with no valuable inventory or competing clients. No exception is enabled. Any separate approval must specify residual resources, the request budget and the stop conditions. Do not use the connected seller by default.
 
+## Exercise an unpublished offer locally
+
+The ordinary build keeps the preview above. Only the isolated Playwright build substitutes a simulator. Use the [test setup](../README.md#validation) with Node 24 and a disposable loopback PostgreSQL database ending in `_test`. Use an isolated checkout with no private configuration. The test account must be able to create and drop disposable databases. No seller login, image, developer key or marketplace access is required.
+
+```sh
+npm run test:integration -- src/test/ebay/offers/workflow.integration.test.ts
+npm run test:e2e -- e2e/ebay.spec.ts -g 'simulate unpublished' --headed
+```
+
+The browser test signs in a temporary owner, intercepts the external authorization navigation locally, and uses three separate saved drafts. Each starts on **Prepare eBay review**. In **Unpublished offer simulation**, select a scenario and choose **Create simulated offer**.
+
+| Scenario | What the simulator records | What to do next |
+| --- | --- | --- |
+| Normal creation | An item, the ID returned by creation and a matching unpublished observation | Choose **Remove simulated offer and item**. The draft and test history remain. |
+| Interrupted verification | The offer ID survived, but verification did not complete | Reload and choose **Verify saved offer**. Only a read of that exact test record is allowed. |
+| Lost creation response | An offer exists in the provider simulator, with no ID acknowledged to the local workflow | Stop for review. Matching the SKU alone cannot resolve ownership. No retry, adoption or removal is available. |
+
+The [test setup](../scripts/prepare-offer-simulation.ts) installs a separate `offer_test` schema only in disposable databases. It contains synthetic records, including the generated draft title. Discard that test database when done. There is no production migration. The simulator models no actual seller grant, listing fees, validation by eBay or publishing. No normal item, media or publication ledger authorizes or records these actions.
+
+[Each form](../src/test/ebay/offers/workflow.ts) has a five-minute review window. The server checks the signed-in owner, session, fake connection and scopes, seller, listing version and plan under locks. Creation, verification and removal are separate steps. Each write intent commits before its simulated effect. Duplicate actions cannot repeat the writes. A changed binding, missing history behind a claim or interrupted intent blocks progress. A fresh form cannot release the claim. A verification conflict preserves the known ID in history.
+
+The [simulator](../src/test/ebay/offers/provider.ts) refuses replacement and can atomically check and remove both matching records under lock. It requires the exact attempt, seller, SKU, offer ID, both payloads and unpublished status. The simulator shares a transaction with the outcome record. A real HTTP service cannot share that transaction. The lost-response scenario deliberately withholds the ID. Production still requires independent write protection, reconciliation of uncertain outcomes, explicit account authorization and a decision on concurrent external edits. Never infer a real cleanup permission from the test result.
+
 ## Explicit provider reads
 
 Open `/listings/[id]/ebay` from a saved listing. Rendering reads the local listing and safe connection status only. There are no provider effects, polling or requests on ordinary local Save.
