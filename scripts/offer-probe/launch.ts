@@ -24,7 +24,7 @@ const hash = z.string().regex(/^[0-9a-f]{64}$/);
 const sha = z.string().regex(/^[0-9a-f]{40}$/);
 const approval = z.strictObject({
   mode: z.literal("one-disposable-offer-v1"), head: sha, tree: sha, lockfile: hash,
-  githubPin: hash, sellerPin: hash, configuration: hash, database: z.string().regex(/^mpa_offer_[a-f0-9]{24}$/),
+  githubPin: hash, sellerPin: hash, stablePin: hash, configuration: hash, database: z.string().regex(/^mpa_offer_[a-f0-9]{24}$/),
   listing: z.uuidv4(), version: z.iso.datetime(), expires: z.int().positive(),
   exclusiveSeller: z.literal(true), residualsAccepted: z.literal(true), ceiling: z.literal(9),
 });
@@ -40,7 +40,8 @@ export function verifyActivation(bytes: Buffer, seal: string, now: number) {
   if (digest(bytes) !== hash.parse(seal)) throw Error();
   const pins = approval.parse(JSON.parse(bytes.toString("utf8")));
   if (pins.expires <= now || pins.expires > now + 1800000 || Date.parse(pins.version) > now ||
-      now - Date.parse(pins.version) > 1800000 || pins.sellerPin === pins.githubPin) throw Error();
+      now - Date.parse(pins.version) > 1800000 ||
+      new Set([pins.githubPin, pins.sellerPin, pins.stablePin]).size !== 3) throw Error();
   return pins;
 }
 

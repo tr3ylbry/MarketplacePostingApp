@@ -280,13 +280,39 @@ test("explicit Reverb actions create, check, delete and replace; passive navigat
   const replacement = await pool.query("SELECT external_listing_id FROM marketplace_listings WHERE listing_id=$1", [listing.id]);
   expect(replacement.rows[0].external_listing_id).not.toBe(rows.rows[0].external_listing_id);
   expect((await stats()).posts).toBe(before.posts + 2); expect((await stats()).active).toBe(before.active + 1);
+  // The same saved listing can be prepared for eBay without changing
+  // a Reverb draft, even after its preview selection changes.
   const localOnly = await stats();
-  await page.goto(`/listings/${listing.id}/edit`);
+  const ebayStats = async () => (await request.get("http://127.0.0.1:4313/stats", {
+    headers: { "X-Test-Secret": process.env.TEST_EBAY_SECRET! },
+  })).json();
+  const beforePreview = await ebayStats();
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.getByRole("link", { name: "Back to listing" }).click();
+  const progress = page.getByRole("region", { name: "Marketplace progress" });
+  await expect(progress.getByText("Draft on file")).toBeVisible();
+  await expect(progress.locator("time")).toHaveCount(1);
+  await expect(progress.getByText("Local preview only")).toBeVisible();
+  await expect(progress.getByRole("link", { name: "photo bundle" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await progress.getByRole("link", { name: "Prepare eBay review" }).press("Enter");
+  const preview = page.getByRole("region", { name: "Unpublished offer preview" });
+  await expect(preview).toContainText("Reverb E2E updated guitar");
+  await expect(preview).toContainText("No item or offer is sent");
+  await preview.getByRole("link", { name: "Back to listing" }).click();
+  await page.getByRole("link", { name: "Edit listing", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Reverb", exact: true }).uncheck();
   await page.getByLabel("Title", { exact: false }).first().fill("Local change after Reverb draft");
   await page.getByRole("button", { name: "Save Changes", exact: true }).click();
   await expect(page.getByRole("button", { name: "Continue", exact: true })).toBeVisible();
-  await page.goto(`/listings/${listing.id}/reverb`);
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(progress.getByText("Draft on file")).toBeVisible();
+  await expect(page.getByRole("status", { name: "Marketplace preview position" })).toHaveText("1 / 1");
+  await expect(page.getByRole("img", { name: "reverb.png", exact: true })).toBeVisible();
+  await progress.getByRole("link", { name: "Review Reverb status" }).click();
   await expect(page.getByRole("button", { name: "Delete Reverb Draft" })).toBeEnabled();
+  expect((await pool.query("SELECT external_listing_id FROM marketplace_listings WHERE listing_id=$1", [listing.id])).rows).toEqual(replacement.rows);
+  expect(await ebayStats()).toEqual(beforePreview);
   expect(await stats()).toEqual(localOnly);
   await page.goto("/settings/integrations/reverb"); await page.getByRole("button", { name: "Disconnect Reverb", exact: true }).click();
   await expect(page.getByText("Not connected", { exact: true })).toBeVisible();

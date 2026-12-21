@@ -10,7 +10,9 @@ The item PUT can **replace** an existing SKU and change a live listing. Neither 
 
 ## Execution boundary
 
-The [entry](../scripts/unpublished-offer.ts) requires a separately reviewed, time-limited, private activation. There is no enabled package in Git. Before approval, verify the exact source, build, locked dependencies, application registration, callback, notice coverage and a trusted, exclusive loopback HTTPS origin. Use a fresh browser profile. The operator does not install packages, change trust or register a user with eBay. Its GitHub owner authentication uses the existing Better Auth settings against a separate database. It compares the signed session's GitHub account ID to a preselected private digest. Preselect the exact new test seller name independently. Never accept whichever seller happens to return first.
+The [entry](../scripts/unpublished-offer.ts) requires a separately reviewed, time-limited, private activation. There is no enabled package in Git. Before approval, verify the exact source, build, locked dependencies, application registration, callback, notice coverage and a trusted, exclusive loopback HTTPS origin. Use a fresh browser profile. The operator does not install packages, change trust or register a user with eBay. Its GitHub owner authentication uses the existing Better Auth settings against a separate database. It compares the signed session's GitHub account ID to a preselected private digest. Seal two independent seller checks before launch. Use the digest of the original `TESTUSER_` registration name for `sellerPin` and the namespaced stable seller digest from an independently verified identity check for `stablePin`. Require both to belong to the same dedicated seller. Stop if evidence is missing or conflicts. Old packages without both pins cannot run.
+
+The identity response may use exactly `TESTUSER_` or `testuser_`. Compare the entire nonempty suffix case-sensitively and independently match the stable digest. No other spelling or seller substitution is allowed. A mismatch consumes the identity slot and stops before checking registration. There is no extra identity call. This exception applies only to the isolated operator.
 
 Use a new and empty PostgreSQL database with the ordinary committed schema on a dedicated loopback instance and private role. Initial provisioning is separate. The launcher checks the database name and all 16 migration journal entries. It never migrates. It creates a private `offer_probe` schema once with a synthetic draft snapshot, pre-dispatch intents and immutable outcomes. No application schema changes. GitHub authentication can store its ordinary encrypted account/session records in this dedicated database. No normal eBay connection or access/refresh credentials are stored. The eBay access grant is process-local. No refresh path is exposed. The private configuration and database remain sensitive.
 
@@ -19,7 +21,7 @@ Use one browser-led consent for the base scope, `sell.account.readonly` and `sel
 | Slot | Request | Required evidence |
 | --- | --- | --- |
 | 1 | Code exchange | Successful bounded user grant |
-| 2 | Trading GetUser | Exact test seller name and stable seller identity |
+| 2 | Trading GetUser | Pinned registration name under the two-prefix rule and exact preverified stable identity |
 | 3–4 | Account privilege and opted-in programs, one each | Registered seller, no reported zero quantity limit, business-policy enrollment |
 | 5 | Inventory collection, limit 1 and offset 0 | HTTP 200, explicit total 0, no item, continuation or contradictory data |
 | 6 | One SKU PUT | Fixed synthetic title and quantity 1, clean 204 or narrowly accepted 200 |

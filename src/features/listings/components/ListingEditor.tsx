@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { Listing, PlatformSiteKey } from "../../../domain/listing";
 import { createListingAction, updateListingAction, deleteListingAction } from "../../../app/listings/actions";
+import { deleteListingPrompt } from "./DeleteListingButton";
 import { ListingForm } from "./ListingForm";
 import { MarketplacePicker } from "./MarketplacePicker";
 import { toDomainInput } from "../listingFormMapping";
@@ -19,7 +20,7 @@ export function ListingEditor({ initialListing }: { initialListing: Listing | nu
   async function save(input: CreateListingInput, exit = false) {
     setPending(true); setError(null);
     try {
-      const payload = { ...toDomainInput(input), imageNames: input.imageNames };
+      const payload = { ...toDomainInput(input, listing), imageNames: input.imageNames };
       const result = listing ? await updateListingAction(listing.id, payload, listing.updatedAt) : await createListingAction(payload);
       if (!result.ok) { setError(result.error); return false; }
       setListing(result.data);
@@ -30,7 +31,7 @@ export function ListingEditor({ initialListing }: { initialListing: Listing | nu
     finally { setPending(false); }
   }
   async function remove(id: string) {
-    if (!window.confirm("Are you sure you want to delete this listing?")) return;
+    if (!window.confirm(deleteListingPrompt)) return;
     setPending(true); setError(null);
     try {
       const result = await deleteListingAction(id);

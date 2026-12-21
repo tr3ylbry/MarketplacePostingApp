@@ -57,11 +57,23 @@ const token = z.strictObject({
   expires_in: z.int().positive().max(86400), scope: z.string().min(1).max(4000).optional(),
   refresh_token: z.string().min(1).optional(), refresh_token_expires_in: z.int().positive().optional(),
 });
+export type SellerPins = Readonly<{ sellerPin: string; stablePin: string }>;
+
+// Only the fixed Sandbox prefix has two observed spellings. A matching
+// registration name alone cannot identify the preverified account.
+function matchesSeller(label: string, sellerId: string, pins: SellerPins) {
+  const prefix = "TESTUSER_";
+  if (!label.startsWith(prefix) && !label.startsWith("testuser_")) return false;
+  const suffix = label.slice(prefix.length);
+  return suffix.length > 0 && inventoryDigest(prefix + suffix) === pins.sellerPin &&
+    sellerId === pins.stablePin;
+}
+
 export type Evidence = { grant?: Grant; seller?: string; reference?: string };
 
 // This intentionally accepts a narrow experiment profile. No normalization of
 // unknown item fields, redirects, catalog additions or missing offer status.
-export function accept(slot: Slot, reply: Reply, plan: Draft, started: number, sellerPin: string, reference?: string): Evidence {
+export function accept(slot: Slot, reply: Reply, plan: Draft, started: number, pins: SellerPins, reference?: string): Evidence {
   const { bytes, status, mime } = reply;
   if (slot === "item" && status === 204 && !bytes.length) return {};
   if (status !== (slot === "offer" ? 201 : 200) || bytes.length > 65536) throw Error();
@@ -69,9 +81,9 @@ export function accept(slot: Slot, reply: Reply, plan: Draft, started: number, s
     if (!/^(text|application)\/xml(?:;\s*charset=utf-8)?$/i.test(mime)) throw Error();
     const xml = new TextDecoder("utf8", { fatal: true }).decode(bytes);
     const identity = parseTradingIdentity(xml);
-    const result = new XMLParser({ parseTagValue: false }).parse(xml).GetUserResponse;
+    const result = new XMLParser({ parseTagValue: false, processEntities: false, trimValues: false }).parse(xml).GetUserResponse;
     if (result.Ack !== "Success" || result.Errors !== undefined ||
-        inventoryDigest(identity.label) !== sellerPin) throw Error();
+        result.User.UserID !== identity.label || !matchesSeller(identity.label, identity.sellerId, pins)) throw Error();
     return { seller: identity.sellerId };
   }
   if (!/^application\/json(?:;\s*charset=utf-8)?$/i.test(mime)) throw Error();

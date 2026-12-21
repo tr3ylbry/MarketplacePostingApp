@@ -1,5 +1,6 @@
 "use client";
 import { type CreateListingInput, validateListingInput } from "../listingFormInput";
+import { marketplaceTiles } from "./MarketplacePicker";
 import { toFormInput } from "../listingFormMapping";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
@@ -220,26 +221,12 @@ export function ListingForm({
   const usesCraigslist = form.selectedPlatforms.includes("craigslist");
   const usesReverb = form.selectedPlatforms.includes("reverb");
 
-  const selectedPlatformLabels = form.selectedPlatforms.map((platform) => {
-    switch (platform) {
-      case "ebay":
-        return "eBay";
-      case "offerup":
-        return "OfferUp";
-      case "facebook-marketplace":
-        return "Facebook Marketplace";
-      case "craigslist":
-        return "Craigslist";
-      case "reverb":
-        return "Reverb";
-    }
-  });
-
   function updateField<Key extends keyof CreateListingInput>(
     field: Key,
     value: CreateListingInput[Key],
   ) {
     setIsDirty(true);
+    setShowSavedToast(false);
     setForm((current) => ({ ...current, [field]: value }));
   }
 
@@ -359,13 +346,21 @@ export function ListingForm({
           </div>
         </div>
 
-        <div className="image-chip-row listing-platform-row">
-          {selectedPlatformLabels.map((label) => (
-            <span className="image-chip" key={label}>
-              {label}
-            </span>
-          ))}
-        </div>
+        <fieldset className="marketplace-preferences" aria-describedby="marketplace-help">
+          <legend>Marketplaces for previews and photo downloads</legend>
+          <div className="image-chip-row">
+            {marketplaceTiles.map(({ key, label }) => (
+              <label className="checkbox-row" key={key}>
+                <input type="checkbox" checked={form.selectedPlatforms.includes(key)}
+                  onChange={event => updateField("selectedPlatforms", event.target.checked
+                    ? [...form.selectedPlatforms, key] : form.selectedPlatforms.filter(site => site !== key))} />
+                {label}
+              </label>
+            ))}
+          </div>
+          <p id="marketplace-help">Choose at least one. Save to update previews and photo folders.
+            Removing a selection keeps its fields and any marketplace drafts.</p>
+        </fieldset>
 
         <form className="listing-form" onSubmit={handleSubmit}>
           <p>Save keeps this listing in your private inventory. Required fields are marked *. Marketplace preparation is a separate action.</p>
@@ -415,9 +410,9 @@ export function ListingForm({
                 />
               </label>
 
-              {(usesOfferUp || usesFacebook || usesCraigslist) ? (
+              {(usesEbay || usesOfferUp || usesFacebook || usesCraigslist) ? (
                 <label>
-                  <RequiredLabel label="Condition" required />
+                  <RequiredLabel label="Condition" required={usesOfferUp || usesFacebook || usesCraigslist} />
                   <input
                     maxLength={35}
                     onChange={(event) => updateField("condition", event.target.value)}
@@ -432,16 +427,15 @@ export function ListingForm({
           {usesEbay ? (
             <section className="form-section">
               <div className="form-section-header">
-                <h3>eBay Fields</h3>
+                <h3>{usesReverb ? "eBay and Reverb Fields" : "eBay Fields"}</h3>
               </div>
               <p className="section-helper">
-                Title, category, and condition will be pulled from the shared fields.
-                Category will still be suggested automatically in the eBay preview.
+                The preview uses your saved title and condition and suggests a category.
               </p>
 
               <div className="field-row">
                 <label>
-                  <RequiredLabel label="Brand" />
+                  <RequiredLabel label="Brand" required={usesReverb} />
                   <input
                     maxLength={35}
                     onChange={(event) => updateField("brand", event.target.value)}
@@ -461,7 +455,7 @@ export function ListingForm({
                 </label>
 
                 <label>
-                  <RequiredLabel label="Model" />
+                  <RequiredLabel label="Model" required={usesReverb} />
                   <input
                     maxLength={35}
                     onChange={(event) => updateField("model", event.target.value)}
@@ -493,7 +487,7 @@ export function ListingForm({
               {usesOfferUp ? (
                 <div className="field-row">
                   <label>
-                    <RequiredLabel label="Brand" />
+                    <RequiredLabel label="Brand" required={usesReverb} />
                     <input
                       maxLength={35}
                       onChange={(event) => updateField("brand", event.target.value)}
@@ -638,27 +632,29 @@ export function ListingForm({
                 Reverb categories will be suggested automatically in the preview.
               </p>
 
-              <div className="field-row">
-                <label>
-                  <RequiredLabel label="Brand" required />
-                  <input
-                    maxLength={35}
-                    onChange={(event) => updateField("brand", event.target.value)}
-                    placeholder="Gibson"
-                    value={form.brand}
-                  />
-                </label>
+              {!usesEbay && (
+                <div className="field-row">
+                  <label>
+                    <RequiredLabel label="Brand" required />
+                    <input
+                      maxLength={35}
+                      onChange={(event) => updateField("brand", event.target.value)}
+                      placeholder="Gibson"
+                      value={form.brand}
+                    />
+                  </label>
 
-                <label>
-                  <RequiredLabel label="Model" required />
-                  <input
-                    maxLength={35}
-                    onChange={(event) => updateField("model", event.target.value)}
-                    placeholder="Les Paul Studio"
-                    value={form.model}
-                  />
-                </label>
-              </div>
+                  <label>
+                    <RequiredLabel label="Model" required />
+                    <input
+                      maxLength={35}
+                      onChange={(event) => updateField("model", event.target.value)}
+                      placeholder="Les Paul Studio"
+                      value={form.model}
+                    />
+                  </label>
+                </div>
+              )}
 
               <div className="field-row single">
                 <label>

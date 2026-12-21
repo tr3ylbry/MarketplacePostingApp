@@ -58,6 +58,7 @@ export function ImageGallery({ listing, onChange, disabled = false }: { listing:
     focusAfterChange.current = null;
   }, [busy, listing.images]);
   const images = [...listing.images].sort((a, b) => a.order - b.order);
+  const hasFiles = images.some(image => image.source.kind === "vercel-blob");
   async function run(operation: () => Promise<string>) {
     setBusy(true); setError(null); setStatus("");
     try { setStatus(await operation()); }
@@ -142,15 +143,17 @@ export function ImageGallery({ listing, onChange, disabled = false }: { listing:
       if (bundleOperation.current === operation) bundleOperation.current = null;
     }
   }
-  return <section className="panel" aria-label="Listing photos" aria-busy={busy}>
+  return <section className="panel" id="listing-photos" aria-label="Listing photos" aria-busy={busy}>
     <h3>Photos</h3>
     <p>Private, saved images · JPEG, PNG, WebP · 10 MiB each · up to 40. HEIC/HEIF converts to JPEG before upload.</p>
     <fieldset disabled={!ready || disabled || busy} style={{ border: 0, padding: 0, minWidth: 0 }}>
       {onChange ? <label>Upload photos<input ref={uploadInput} type="file" accept="image/jpeg,image/png,image/webp,.heic,.heif" multiple onChange={event => { const files = Array.from(event.target.files ?? []); event.target.value = ""; if (files.length) void upload(files); }} /></label> : null}
-      {!images.length ? <p>No photos yet. Upload a file to save a private photo.</p> : null}
-      {images.some(image => image.source.kind === "vercel-blob") ? <>
+      {!images.length ? <p>No photos yet. {onChange ? "Upload a file to save a private photo." : "Edit this listing to add photos."}</p> : null}
+      {hasFiles && !listing.selectedPlatforms.length &&
+        <p>Select a marketplace in the editor and save to download a photo bundle.</p>}
+      {hasFiles && listing.selectedPlatforms.length > 0 ? <>
         <button ref={bundleButton} className="secondary-button" type="button" onClick={bundle} aria-describedby="photo-bundle-limits">Download Photo Bundle</button>
-        <p id="photo-bundle-limits">Bundle limits: 32 MiB of needed photos and 64 MiB ZIP. Marketplace folders may repeat photos.</p>
+        <p id="photo-bundle-limits">Uses the last saved marketplace selection. Files may contain location or camera metadata. Check them before sharing. Bundle limits: 32 MiB of needed photos and 64 MiB ZIP. Marketplace folders may repeat photos.</p>
       </> : null}
       <ol className="photo-grid" style={{ listStyle: "none", padding: 0 }}>
         {images.map((image, index) => <li key={image.id} data-image-id={image.id} tabIndex={-1} aria-label={`Photo ${index + 1}: ${imageName(image)}`} ref={element => { if (element) photoItems.current.set(image.id, element); else photoItems.current.delete(image.id); }}>

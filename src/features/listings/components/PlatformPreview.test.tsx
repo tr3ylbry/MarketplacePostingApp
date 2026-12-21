@@ -29,5 +29,5 @@ it("explains clipboard rejection without claiming the text was copied", async ()
 
 it("handles a listing with no selected marketplaces", () => {
   render(<PlatformPreview listing={listingFixture({ selectedPlatforms: [] })} />);
-  expect(screen.getByText("No listing selected yet")).toBeInTheDocument();
+  expect(screen.getByText("No marketplaces selected")).toBeInTheDocument();
 });

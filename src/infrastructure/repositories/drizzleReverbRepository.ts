@@ -1,4 +1,6 @@
 import { and, eq, gt } from "drizzle-orm";
+import type { Listing } from "../../domain/listing";
+import { ownerIdSchema } from "../../application/owner";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { ReverbDraftError, type ReverbEnvironment, type ReverbRemoteListing } from "../../application/reverbGateway";
 import type { DraftClaim, DraftReview, ManagementClaim, ReverbConnection, ReverbRepository } from "../../application/reverbRepository";
@@ -32,6 +34,20 @@ async function excludeManagement(tx: Transaction, listingId: string, env: Reverb
 
 export class DrizzleReverbRepository implements ReverbRepository {
   constructor(private readonly db: NodePgDatabase<typeof schema>) {}
+  // Read only the current shop and draft outcome. Never load a token or
+  // treat absence of a publication row as proof a POST failed.
+  async draftSnapshot(owner: string, env: ReverbEnvironment, listing: Pick<Listing, "id" | "updatedAt">) {
+    ownerIdSchema.parse(owner);
+    const [row] = await this.db.select({
+      shop: connections.shopId, reconnect: connections.needsReconnect,
+      attempted: requests.postAttempted, requestShop: requests.shopId, reference: requests.externalId,
+    }).from(listings)
+      .leftJoin(connections, connectionWhere(owner, env))
+      .leftJoin(requests, and(eq(requests.ownerId, owner), scopedRequest(listing.id, env)))
+      .where(and(eq(listings.id, listing.id), eq(listings.ownerId, owner), eq(listings.updatedAt, listing.updatedAt)));
+    return row ? { ...row, environment: env } : null;
+  }
+
   async connection(owner: string, env: ReverbEnvironment) {
     return (await this.db.select().from(connections).where(connectionWhere(owner, env)))[0] ?? null;
   }

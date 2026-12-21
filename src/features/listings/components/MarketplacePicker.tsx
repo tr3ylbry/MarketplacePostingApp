@@ -8,7 +8,7 @@ interface MarketplacePickerProps {
   onContinue: () => void;
 }
 
-const marketplaceTiles: Array<{
+export const marketplaceTiles: Array<{
   key: PlatformSiteKey;
   label: string;
   iconPath: string;
