@@ -60,3 +60,22 @@ it("keeps edits and shows the server failure instead of claiming a successful sa
   expect(replace).not.toHaveBeenCalled();
   await waitFor(() => expect(screen.queryByText("Saving changes…")).not.toBeInTheDocument());
 });
+
+it("changes preview destinations only on save and keeps hidden marketplace fields", async () => {
+  const listing = listingFixture({ selectedPlatforms: ["ebay"], marketplaceDetails: { ebayCategory: "Pedals" } });
+  update.mockResolvedValueOnce({ ok: true, data: { ...listing, selectedPlatforms: ["reverb"] } });
+  render(<ListingEditor initialListing={listing} />);
+  const save = screen.getByRole("button", { name: "Save Changes" });
+  fireEvent.click(screen.getByRole("checkbox", { name: "eBay" }));
+  expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+  fireEvent.click(save);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Select at least one marketplace");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Reverb" }));
+  expect(update).not.toHaveBeenCalled();
+  fireEvent.click(save);
+  expect(await screen.findByText("Saved!")).toBeVisible();
+  expect(update).toHaveBeenCalledWith(listing.id, expect.objectContaining({
+    selectedPlatforms: ["reverb"], category: listing.category, marketplaceDetails: expect.objectContaining({ ebayCategory: "Pedals" }),
+  }), listing.updatedAt);
+  expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+});

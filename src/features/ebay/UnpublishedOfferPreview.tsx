@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { Listing } from "../../domain/listing";
 import { planUnpublishedOffer } from "../../application/ebayUnpublishedOffer";
 
-const issues = {
+export const offerIssues = {
   "not-draft": "Only local drafts can preview a new offer.",
   "existing-record": "This item already has a local eBay record. Review it before planning another offer.",
   title: "Edit the local title to use 1–80 characters for eBay.",
@@ -14,7 +14,7 @@ export function UnpublishedOfferPreview({ listing }: { listing: Listing }) {
   return <section className="panel" aria-labelledby="offer-preview-heading">
     <p className="panel-kicker">Local preview · eBay Sandbox</p>
     <h2 id="offer-preview-heading">Unpublished offer preview</h2>
-    {plan.issue !== null ? <p>{issues[plan.issue]}</p> : <>
+    {plan.issue !== null ? <p>{offerIssues[plan.issue]}</p> : <>
       <p><strong>{plan.item.fields.product.title}</strong></p>
       <p>This preview uses your saved draft. You can review it without photos or an eBay connection.</p>
       <details>
@@ -36,6 +36,6 @@ export function UnpublishedOfferPreview({ listing }: { listing: Listing }) {
       </details>
       <p>Preview only. No item or offer is sent to eBay.</p>
     </>}
-    <p><Link href={`/listings/${encodeURIComponent(listing.id)}/edit`}>Edit local listing</Link></p>
+    <p><Link href={`/listings/${encodeURIComponent(listing.id)}`}>Back to listing</Link>{" · "}<Link href={`/listings/${encodeURIComponent(listing.id)}/edit`}>Edit local listing</Link></p>
   </section>;
 }

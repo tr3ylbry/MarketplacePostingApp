@@ -1015,3 +1015,31 @@ button:active:not(:disabled),
     margin-bottom: 20px;
   }
 }
+
+.marketplace-progress-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: 16px;
+}
+
+.marketplace-progress-grid > section {
+  min-width: 0;
+  padding: 16px;
+  background: #f5f8fb;
+  border-radius: 16px;
+}
+
+.marketplace-progress-grid h3 { margin: 0 0 8px; }
+.marketplace-progress-grid .secondary-button { max-width: 100%; }
+
+.marketplace-preferences {
+  min-width: 0;
+  margin: 16px 0;
+  padding: 12px;
+  border: 1px solid #d5dde5;
+  border-radius: 12px;
+}
+
+.marketplace-preferences legend { font-weight: 700; }
+.marketplace-preferences label { display: flex; min-height: 36px; cursor: pointer; }
+.marketplace-preferences p { margin: 8px 0 0; }

@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { listingService } from "../../../application/server";
+import { reverbDraftSnapshot } from "../../../application/reverbServer";
+import { MarketplaceProgress } from "../../../features/listings/components/MarketplaceProgress";
 import { PlatformPreview } from "../../../features/listings/components/PlatformPreview";
 import { DeleteListingButton } from "../../../features/listings/components/DeleteListingButton";
 import { requireUser } from "../../../auth/session";
@@ -15,10 +17,8 @@ export default async function ListingPage({ params }: { params: Promise<{ id: st
   return <section className="panel-stack">
     <div className="panel"><h2>{listing.title}</h2><Link className="secondary-button" href={`/listings/${encodeURIComponent(id)}/edit`}>Edit listing</Link>{" "}<DeleteListingButton id={id} />
     </div>
+    <MarketplaceProgress listing={listing} reverb={await reverbDraftSnapshot(user.id, listing)} />
     <ImageGallery listing={listing} />
     <PlatformPreview listing={listing} />
-    <div className="panel"><Link href={`/listings/${encodeURIComponent(id)}/reverb`}>Prepare Reverb Draft</Link>{" · "}<Link href={`/listings/${encodeURIComponent(id)}/ebay`}>Prepare eBay review</Link>
-      {listing.marketplaceListings.filter(p => p.marketplace === "reverb" && p.externalListingId).map(p => <p key={p.id}>Reverb {p.providerEnvironment?.toUpperCase() ?? "legacy"}: {p.status} · {p.externalListingId}</p>)}
-    </div>
   </section>;
 }

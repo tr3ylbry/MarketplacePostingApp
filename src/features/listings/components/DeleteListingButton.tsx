@@ -3,12 +3,14 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { deleteListingAction } from "../../../app/listings/actions";
 
+export const deleteListingPrompt = "Delete this local listing and its private photos? Marketplace drafts and listings will remain. Check them first because local links will be lost.";
+
 export function DeleteListingButton({ id, stayOnPage = false }: { id: string; stayOnPage?: boolean }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function remove() {
-    if (!window.confirm("Are you sure you want to delete this listing?")) return;
+    if (!window.confirm(deleteListingPrompt)) return;
     setPending(true); setError(null);
     try {
       const result = await deleteListingAction(id);

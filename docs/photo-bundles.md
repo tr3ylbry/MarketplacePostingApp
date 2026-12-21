@@ -1,6 +1,8 @@
 # Local photo bundles
 
-Download Photo Bundle creates a local, uncompressed ZIP of saved private photos. It does not create or update marketplace resources. It preserves image bytes, including any embedded metadata; [export privacy sanitization](photo-export-privacy.md) remains proposed, not implemented.
+Download Photo Bundle creates a local, uncompressed ZIP of saved private photos. It does not create or update marketplace resources. It preserves image bytes, including any embedded metadata; [separate export derivatives](photo-derivatives.md) are not used in ZIP downloads.
+
+Change destinations with **Edit listing → Marketplaces for previews and photo downloads**. Save before downloading. The ZIP uses the last saved selection and order. Unchecking Reverb or eBay does not remove an existing draft. A folder is for manual use only. Inspect location data, camera details, filenames and visible personal information before sharing. Automatic eBay photo transfer remains deferred.
 
 ## Limits and selection
 

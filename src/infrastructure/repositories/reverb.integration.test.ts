@@ -376,3 +376,21 @@ it("rejects stale management before DELETE after a concurrent local edit", async
   });
   await expect(service.deleteDraft(a, listingId)).rejects.toThrow("stale"); expect(gateway.deleteDraft).not.toHaveBeenCalled();
 });
+
+it("projects only owner-scoped local status and preserves uncertainty across missing acknowledgements", async () => {
+  const listing = (await listings.getById(a, listingId))!;
+  expect(await repo.draftSnapshot(b, "sandbox", listing)).toBeNull();
+  expect(await repo.draftSnapshot(a, "sandbox", { ...listing, updatedAt: "2000-01-01T00:00:00.000Z" })).toBeNull();
+  expect(await repo.draftSnapshot(a, "live", listing)).toMatchObject({ shop: null, attempted: null });
+  const prepared = await review();
+  const claim = await repo.claim(a, "sandbox", prepared.reviewId);
+  await repo.markPosting(claim);
+  await repo.release(claim);
+  expect(await repo.draftSnapshot(a, "sandbox", listing)).toEqual({
+    environment: "sandbox", shop: "shop-a", reconnect: false, attempted: true, requestShop: "shop-a", reference: null,
+  });
+  await service.disconnect(a);
+  expect(await repo.draftSnapshot(a, "sandbox", listing)).toMatchObject({ shop: null, attempted: true });
+  expect(gateway.createDraft).not.toHaveBeenCalled();
+  expect(gateway.findBySku).not.toHaveBeenCalled();
+});

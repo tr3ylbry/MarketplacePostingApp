@@ -1,5 +1,4 @@
 "use client";
-import Link from "next/link";
 import { useState, useTransition } from "react";
 import type { createReverbService } from "../../application/reverbService";
 import { createReverbDraft, prepareReverb } from "../../app/settings/integrations/reverb/actions";
@@ -40,6 +39,5 @@ export function ReverbDraftForm({ listingId, options, onCreated }: { listingId: 
     </section> : null}
     <p role="status">{message}</p>
     {result ? <div className="panel">Reverb draft ID: {result.externalListingId}{result.externalUrl ? <> · <a href={result.externalUrl} target="_blank" rel="noreferrer">Open Reverb draft</a></> : null}</div> : null}
-    <Link href={`/listings/${encodeURIComponent(listingId)}`}>Back to listing</Link>
   </div>;
 }

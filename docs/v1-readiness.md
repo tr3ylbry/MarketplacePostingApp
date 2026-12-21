@@ -1,0 +1,41 @@
+# V1 release checklist
+
+The immediate target is one privately managed listing with explicit marketplace actions. A passing offline build allows review. It cannot verify a seller account, authorize a marketplace write or establish hosted readiness.
+
+## Local release review
+
+| Check | Evidence required | Stop or recovery |
+| --- | --- | --- |
+| Saved inventory | An owner can create, edit, search, reopen and remove synthetic inventory. A second owner cannot read it. | Preserve the current edit on errors. Resolve version conflicts against the latest saved copy. |
+| Marketplace selection | Change destinations, save and reload. Check hidden fields, private files and existing links survive. ZIP entries follow saved order and folder limits. | Use smaller selections for an oversized ZIP. Check originals for private metadata before manual sharing. |
+| Reverb | Review an explicit draft, check it, handle a missing draft and verify deliberate replacement with fakes. Compare provider counters across local edits and navigation. | An uncertain create needs status reconciliation. Conflicting shop or listing identity requires private review. Never infer a missing draft from an empty local result. |
+| eBay | Review the local US offer without a photo. In the isolated build test creation, verification by saved ID, uncertain creation and guarded simulated removal. | No ordinary Inventory writes or publication. Without a confirmed ID, preserve the attempt and do not try a second creation. |
+| Failure handling | Confirm sign-out, replay rejection, session expiry, cancellation and the absence of extra requests. | Stop on missing history. Never edit a consumed action to restart it. |
+
+Run [the isolated walkthrough](isolated-walkthrough.md) and [the offer simulation](ebay-preparation.md#exercise-an-unpublished-offer-locally) against synthetic data. Run the [full check](../README.md#validation) in a clean tree with no personal environment files and a disposable database. Keep the test database, storage and provider processes separate from development. Record the tested tree, counts, command exit and any failed attempts. Verify CI on the submitted revision before integration.
+
+## eBay decision still open
+
+- Verify Business Policies enrollment read-only after processing. A successful HTTP response to the enrollment submission does not prove enrollment. A negative or unclear result needs review. Do not repeat enrollment.
+- Before any separately approved [disposable seller experiment](ebay-disposable-offer-operator.md), review both identity pins, the empty dedicated account, isolated database, notice, time window, request limits and residual item risk. Any older activation without the verified stable seller binding is obsolete.
+- A pass must show the created offer ID and a matching readback with explicit unpublished status. It would establish one test result only. Normal write access still requires a decision on [ownership and concurrent changes](ebay-inventory-lifecycle-design.md), durable recovery and deletion safety. Automatic eBay photos and live publishing are outside this V1 path.
+
+## Recovery rehearsal
+
+For a disposable rehearsal, use a fresh private PostgreSQL instance with no mounts from development. Use the locked migrations and synthetic identities only. Do not run the app, cleanup or an operator against the restored copy.
+
+1. Apply the committed schema to the empty source. Seed a synthetic owner, one saved listing with eBay and Reverb selected, a Reverb request with a possible submission and no confirmed ID, and a future image cleanup deadline.
+2. Take a PostgreSQL custom-format dump. Restore it into a second empty database created from template0. Use a single transaction, stop on any error and keep the original intact. Keep all data inside the disposable environment.
+3. Compare every source migration hash and timestamp in order with both journals. Check that the expected triggers are enabled. At migration 0015 the baseline has 16 entries and seven normal-media triggers. Verify owner-only listing access, unchanged selections, the outstanding request and the exact future deadline.
+4. Record only counts and outcomes. Remove the disposable instance after verification. This exercise cannot establish that separate object bytes or encryption keys can be recovered.
+
+For real recovery, first suspend mutations and cleanup. Preserve the old database, retained objects and evidence. Restore offline to a separate target only under explicit approval. Check database identity, migration history, role permissions, private object inventory and key availability independently. Reconcile the gap after the backup. Missing later actions, conflicting evidence or lost key material keep affected operations blocked. Never use a rollback to clear uncertainty or silently replay work.
+
+## Before any hosted preview
+
+The supported workflow is local. The following work requires a separate environment decision and verification.
+
+- Choose a private access boundary and named owners. Isolate database roles, private storage, callbacks and keys per environment. No development data, test sign-in shortcuts, manual operators or borrowed credentials in preview. Keep the loopback-only eBay configuration closed.
+- Establish backup frequency, recovery targets, retention/disposition owners and an encrypted-key recovery rehearsal. Test restoration and migration in isolation before approving any change to a persistent environment.
+- Verify redaction at both application and hosting layers, including callback requests. Do not log request bodies, signed links, credentials or seller details. Track bounded error categories, refusals, pending work and cleanup age. Check rate controls and storage quotas under the intended deployment model.
+- Review [dependency findings](dependency-audit.md), verify signed-in owner isolation and sign-out on the intended origin, then record an explicit release decision. An approved private preview would still be separate from a public launch.

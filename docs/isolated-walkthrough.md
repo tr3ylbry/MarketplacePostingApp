@@ -34,6 +34,18 @@ The server configuration refuses a nonlocal/non-`_test` database and Vercel use,
 
 Generated screenshots are in the workflow's ignored `test-results/` directory: `mobile-preview.png` and `desktop-preparation.png`. They contain synthetic content only. These are reproducible test artifacts, not a new demo subsystem or screenshots of a real account.
 
+## One listing across two marketplaces
+
+With the isolated prerequisites above, run the following command.
+
+```sh
+npm run test:e2e -- --grep 'explicit Reverb actions|preview a photo-free|keyboard and mobile local walkthrough'
+```
+
+The Reverb workflow creates, checks, removes and replaces a **simulated draft** using explicit actions. On a narrow screen it returns to the same saved item and checks the draft status and timestamp alongside the **local eBay preview**. It opens that preview by keyboard, checks the saved title, then returns and deselects Reverb for future previews. Saving leaves one preview, the same private image and the same linked draft. The test compares both providers' request counters before and after this navigation and local edit. No seller check, automatic image transfer or publication is needed.
+
+For interrupted creation, the [separate offer simulation](ebay-preparation.md#exercise-an-unpublished-offer-locally) exercises recovery by known ID versus review with no retry when the ID was lost. Those records stay in the disposable test database. A local preview never proves an actual offer exists.
+
 ## Cleanup and evidence limits
 
 The workflow removes only its synthetic local listing, user/connection and known fake photo/cleanup records in `finally`/test teardown; provider processes and in-memory objects stop when Playwright finishes. A force-killed test can leave test-database rows—never use a blanket deletion against development data to clean these up. Existing encrypted development connections, private originals, `.env.local` and the workspace file are untouched.

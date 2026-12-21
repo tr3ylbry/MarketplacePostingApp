@@ -142,8 +142,8 @@ export function PlatformPreview({ listing, onBack }: PlatformPreviewProps) {
     return (
       <section className="panel panel-muted">
         <p className="panel-kicker">Platform Preview</p>
-        <h2>No listing selected yet</h2>
-        <p>Create a listing to preview each marketplace adapter.</p>
+        <h2>{listing ? "No marketplaces selected" : "No listing selected yet"}</h2>
+        <p>{listing ? "Edit this listing and select a marketplace to preview it here." : "Create a listing to preview each marketplace."}</p>
       </section>
     );
   }

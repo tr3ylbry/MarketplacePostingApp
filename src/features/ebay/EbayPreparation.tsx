@@ -57,7 +57,6 @@ export function EbayPreparation({ listingId, version, connected, brand, model }:
     <div className="panel">
       <h2>eBay preparation — SANDBOX</h2>
       <p>Read-only category and listing review. Nothing is uploaded, staged or published to eBay.</p>
-      <Link href={`/listings/${encodeURIComponent(listingId)}`}>Back to local listing</Link>{" · "}
       <Link href="/settings/integrations/ebay">eBay connection settings</Link>
       {!connected ? <p>Connect your verified eBay Sandbox seller before loading options.</p> : null}
     </div>
