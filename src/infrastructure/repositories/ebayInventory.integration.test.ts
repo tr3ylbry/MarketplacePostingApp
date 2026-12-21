@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { disposableInventoryDatabase } from "../../test/disposableInventoryDatabase";
+import { compareFakeUnpublishedOffer } from "../../test/ebay/unpublishedOfferObservation";
+import { planUnpublishedOffer } from "../../application/ebayUnpublishedOffer";
 import { listingFixture } from "../../test/fixtures";
 import { inventoryDigest, type InventoryClaim, type InventoryClaimInput, type InventoryEvidence } from "../../application/ebayInventoryPersistence";
 import { EBAY_SCOPES } from "../../application/ebayConnection";
@@ -142,6 +144,43 @@ it("never admits ownership from matching synthetic acknowledgement/readback", as
   await repository.acknowledge(c,await envelope({ kind:"acknowledgement",item:"present",contentDigest:intent().payloadDigest }));
   expect(await repository.projection(owner,listingId)).toMatchObject({ state:"acknowledged",hold:"seller",ownership:"unproven",canStage:false,canDelete:false });
 });
+it.each(["observed", "lost-readback", "lost-create"] as const)(
+  "preserves a photo-free offer observation (%s) without creating write or cleanup authority", async scenario => {
+    const listing = (await listings.getById(owner, listingId))!;
+    const plan = planUnpublishedOffer(listing);
+    if (plan.issue !== null) throw new Error("Invalid fixture");
+    const input = await request({ operation: "initial-stage" });
+    const binding = { payloadDigest: inventoryDigest(JSON.stringify(plan.item)), mediaManifestDigest: inventoryDigest("[]") };
+    const c = await repository.recordIntent(await repository.claim(input), binding, input);
+    // Inject observations after a synthetic item fence. No second mutation or
+    // offer intent is modeled by the existing item-only SQL contract.
+    const offerId = "fixture-offer";
+    const observation = compareFakeUnpublishedOffer(plan,
+      scenario === "lost-create" ? null : { status: 201, offerId },
+      scenario === "lost-readback" ? null : { status: 200, offerId, sku: plan.item.sku,
+        marketplaceId: "EBAY_US", format: "FIXED_PRICE", offerStatus: "UNPUBLISHED" });
+    const uncertain = observation.state === "needs-review";
+    const fact = await envelope({
+      kind: "recovery", item: "present", contentDigest: binding.payloadDigest, coverage: "incomplete",
+      httpStatus: null, outcome: uncertain ? "uncertain" : "observed",
+      related: observation.createdId ? [{ kind: "offer", id: observation.createdId }] : [],
+    });
+    const saved = await repository.acknowledge(c, fact);
+    expect(await repository.acknowledge(c, fact)).toEqual(saved);
+    const rows = await evidence(c.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].envelope).toMatchObject({
+      related: scenario === "lost-create" ? [] : [{ kind: "offer", id: offerId }],
+      outcome: scenario === "observed" ? "observed" : "uncertain",
+    });
+    expect(await repository.projection(owner, listingId)).toMatchObject({
+      hold: "seller", ownership: "unproven", canStage: false, canDelete: false,
+    });
+    expect(await repository.projection(foreign, listingId)).toBeNull();
+    await expect(claim({ operation: "initial-stage" })).rejects.toMatchObject({ code: "blocked" });
+    await expect(claim({ operation: "cleanup" })).rejects.toMatchObject({ code: "blocked" });
+    expect(await listings.getById(owner, listingId)).toEqual(listing);
+  });
 it("retains conflicting acknowledgements and cannot clear a seller hold", async () => {
   const c = await fence(), first = await repository.acknowledge(c,await envelope({ kind:"acknowledgement",item:"present",contentDigest:intent().payloadDigest }));
   await repository.acknowledge({ ...c,revision:first.revision },await envelope({ kind:"acknowledgement",item:"absent",contentDigest:inventoryDigest("other") }));

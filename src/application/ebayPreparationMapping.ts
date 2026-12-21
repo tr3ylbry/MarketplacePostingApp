@@ -58,7 +58,7 @@ export function mapEbayPreparation(listing: Listing, input: unknown, requirement
     aspects, price: { value: whole + "." + cents.padEnd(2, "0"), currency: "USD" as const }, quantity: 1 as const,
     photos: { durable: listing.images.filter(i => i.source.kind === "vercel-blob").length, unavailable: listing.images.filter(i => i.source.kind !== "vercel-blob").length },
     canStage: false as const,
-    remaining: ["Private-photo export to EPS", "Seller location and policy readiness", "Inventory staging, reconciliation and guarded cleanup"],
+    remaining: ["Verify seller eligibility and protect existing inventory", "Confirm new item and offer identities, recovery and cleanup"],
   };
 }
 export type EbayPreparationReview = ReturnType<typeof mapEbayPreparation>;

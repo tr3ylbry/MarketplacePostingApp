@@ -106,6 +106,7 @@ export function EbayPreparation({ listingId, version, connected, brand, model }:
         <dt>SKU</dt><dd>{review.sku}</dd><dt>Item aspects</dt><dd>{Object.entries(review.aspects).map(([name, selected]) => <p key={name}>{name}: {selected.join(", ")}</p>)}</dd>
         <dt>Local photos</dt><dd>{review.photos.durable} durable; {review.photos.unavailable} unavailable. No photo has been exported.</dd></dl>
       <p>Not ready for remote staging. Remaining work:</p><ul>{review.remaining.map(step => <li key={step}>{step}</li>)}</ul>
+      <p>Publication would also require photos, a location and seller policies. Publishing is disabled.</p>
     </div> : null}
   </section>;
 }

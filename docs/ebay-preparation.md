@@ -2,6 +2,32 @@
 
 This first Stage 9B slice prepares a review from an owned canonical listing. It does **not** upload photos, create inventory items/offers, publish, update or delete any eBay resource. The metadata slice itself adds no tables or seller OAuth permissions. The separate [seller-readiness slice](ebay-seller-readiness.md) adds an opt-in read-only profile and one OAuth-state migration. Stage 9B remains in progress.
 
+## Unpublished offer preview without a connection
+
+Open a saved local draft, choose **Prepare eBay review**, then expand **View item and offer details**. No photos, metadata request or seller connection are needed. The page uses your current saved title. After editing, save and return to see the new title under the same SKU. Other users cannot review your item. A non-draft, a local eBay record (including ambiguous imports) or a title outside 1–80 characters blocks this new-offer preview.
+
+The [local plan](../src/application/ebayUnpublishedOffer.ts) separates the proposed item from the offer. It creates no remote ID, local publication row or write authorization. It never reads image bytes. The [full Inventory planner](ebay-inventory-planner.md) still enforces its original media checks. This preview cannot satisfy or bypass those checks. The metadata review below remains an independent way to check a more complete listing.
+
+### Creation versus publication
+
+Public documentation reviewed December 21, 2026. These are documented requirements and project choices. No real offer has been tested.
+
+| Step | Documented minimum | This preview |
+| --- | --- | --- |
+| First inventory item | The [Inventory OpenAPI](https://developer.ebay.com/api-docs/master/sell/inventory/openapi/3/sell_inventory_v1_oas3.json) describes SKU as the only required initial business value. The SKU goes in the path and the operation requires a JSON body. | Stable listing-derived SKU, title and quantity one. No catalog identifiers or photo links. Never use this partial item for replacement. |
+| Initial unpublished offer | The same specification's `createOffer` requires an existing item's `sku`, `marketplaceId` and `format`. Success returns HTTP 201 and an `offerId`. | Same SKU, `EBAY_US`, `FIXED_PRICE`. Explicitly exclude catalog details because `includeCatalogProductDetails` defaults to true. This is an application choice, not a fourth required field. |
+| Publication | [Publishing requirements](https://developer.ebay.com/api-docs/sell/static/inventory/publishing-offers.html) include an image, condition, product details, quantity, category, price, location and applicable policies. [Publishing is separate](https://developer.ebay.com/api-docs/sell/static/inventory/managing-offers.html). | Out of scope. No publish action, photo attachment, or provider client for this preview. |
+
+A future write would require a seller-authorized Inventory grant (`sell.inventory`), JSON content type and content language (`en-US` here). Seller enrollment and account eligibility are separate prerequisites. The [overview of item and offer creation](https://developer.ebay.com/api-docs/sell/static/inventory/inventory-item-to-offer.html) describes fuller requirements, including business policies at creation, while the method text allows deferral. The public specification identifies 1.18.5 and the [release notes](https://developer.ebay.com/develop/api/inventory-api/release-notes) reach 1.18.8. Verify actual seller eligibility and deployed behavior separately. Do not assume an empty body, unenrolled account or particular category will work.
+
+### Boundary before real staging
+
+[Item creation replaces an existing SKU](https://developer.ebay.com/api-docs/sell/static/inventory/managing-inventory-items.html), potentially changing an active listing. No atomic create-only condition is documented in the inspected method. A prior empty read cannot prevent another client from creating the SKU in between. Likewise deleting an offer can end an active listing. Keep the [ownership and race restrictions](ebay-inventory-lifecycle-design.md), no automatic retries and no automatic cleanup. A local SKU is never proof of ownership.
+
+The [synthetic comparison](../src/test/ebay/unpublishedOfferObservation.ts) requires the same created ID, SKU, marketplace, format and explicit unpublished status. A lost response, mismatch, unexpected listing or ambiguous data requires review. The disposable database tests preserve a known reference under an existing item hold. They simulate observations only. The item fence does **not** authorize an offer POST. Before any real two-step operation, separately protect each write with its own one-use intent, current owner/session/seller/version checks, dispute handling and recovery. A lost creation result cannot be resolved by adopting a similar offer.
+
+For the next decision, require a documented way to prevent replacement or review a distinct risk policy limited to a disposable seller account with no valuable inventory or competing clients. No exception is enabled. Any separate approval must specify residual resources, the request budget and the stop conditions. Do not use the connected seller by default.
+
 ## Explicit provider reads
 
 Open `/listings/[id]/ebay` from a saved listing. Rendering reads the local listing and safe connection status only. There are no provider effects, polling or requests on ordinary local Save.
