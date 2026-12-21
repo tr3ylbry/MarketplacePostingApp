@@ -26,7 +26,7 @@ export const PRIMARY_OPERATOR_REQUIRED_FILES = Object.freeze([...OPERATOR_REQUIR
 export function assertPrimaryFeasibilityCheckout(pins: { head: string; tree: string; lockfile: string }) {
   assertCheckout(pins.head, PRIMARY_OPERATOR_REQUIRED_FILES, pins);
 }
-function assertCheckout(head: string, required: readonly string[], expected?: { tree: string; lockfile: string }) {
+export function assertCheckout(head: string, required: readonly string[], expected?: { tree: string; lockfile: string }) {
   const root=realpathSync(OPERATOR_ROOT);
   if(realpathSync(process.cwd())!==root||!/^[a-f0-9]{40}$/.test(head))throw Error("Reviewed checkout required.");
   const git=(args:string[])=>execFileSync("git",args,{
