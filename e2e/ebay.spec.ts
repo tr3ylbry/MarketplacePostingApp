@@ -23,6 +23,53 @@ test("diagnostic browser routes stay disabled in ordinary isolated application m
   expect(await stats()).toEqual(before);
   await expect(page.getByRole("button",{name:/consent|diagnostic|fixture/i})).toHaveCount(0);
 });
+test("preview a photo-free unpublished offer without connecting, writing or exposing another owner's item", async ({page, request}) => {
+  const stats = async () => (await request.get("http://127.0.0.1:4313/stats", { headers: { "x-test-secret": process.env.TEST_EBAY_SECRET! } })).json();
+  const { listingFixture } = await import("../src/test/fixtures");
+  const { DrizzleListingRepository } = await import("../src/infrastructure/repositories/drizzleListingRepository");
+  const { drizzle } = await import("drizzle-orm/node-postgres");
+  const schema = await import("../src/infrastructure/db/schema");
+  const repository = new DrizzleListingRepository(drizzle(pool, { schema }));
+  const listing = await repository.create(owner, listingFixture());
+  const before = await stats();
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto(`/listings/${listing.id}`);
+  await page.getByRole("link", { name: "Prepare eBay review" }).click();
+  const preview = page.getByRole("region", { name: "Unpublished offer preview" });
+  await expect(preview.getByText(listing.title, { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Load eBay categories" })).toBeDisabled();
+  await preview.locator("summary").press("Enter");
+  const sku = preview.getByText(/^mpa-ebay-[a-f0-9]{32}$/);
+  await expect(sku).toBeVisible();
+  await expect(preview.getByText("Fixed price (FIXED_PRICE)", { exact: true })).toBeVisible();
+  await expect(preview.locator("button,form")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(await repository.getById(owner, listing.id)).toEqual(listing);
+  expect(await stats()).toEqual(before);
+
+  const originalSku = await sku.textContent();
+  const updated = await repository.update(owner, {
+    ...listing, title: "Revised local draft", updatedAt: new Date(Date.parse(listing.updatedAt) + 1000).toISOString(),
+  }, listing.updatedAt);
+  await page.reload();
+  await expect(preview.getByText(updated.title, { exact: true })).toBeVisible();
+  await preview.locator("summary").press("Enter");
+  await expect(sku).toHaveText(originalSku!);
+  expect(await stats()).toEqual(before);
+
+  const helper = (await auth.$context).test;
+  const other = await helper.saveUser(helper.createUser());
+  try {
+    await page.context().clearCookies();
+    await page.context().addCookies(await helper.getCookies({userId:other.id}));
+    await page.goto(`/listings/${listing.id}/ebay`);
+    await expect(preview).toHaveCount(0);
+    await expect(page.getByText(updated.title, {exact:true})).toHaveCount(0);
+    await expect(page.getByText(originalSku!, { exact: true })).toHaveCount(0);
+    expect(await stats()).toEqual(before);
+  } finally { await helper.deleteUser(other.id); }
+});
+
 test("explicit fake OAuth connection, reload, refresh, disconnect and browser privacy; passive navigation calls no provider",async({page,context,request})=>{
   const stats=async()=>await(await request.get("http://127.0.0.1:4313/stats",{headers:{"x-test-secret":process.env.TEST_EBAY_SECRET!}})).json() as {exchanges:number;refreshes:number;identities:number};
   const before=await stats();await page.goto("/settings/integrations/ebay");await expect(page.getByText("Not connected",{exact:true})).toBeVisible();await page.reload();expect(await stats()).toEqual(before);
@@ -88,7 +135,7 @@ test("explicit read-only category/aspect/condition preparation; passive navigati
     await expect(review).toBeVisible();
     await expect(review.getByText(listing.askingPrice.amount.toFixed(2) + " USD", { exact: true })).toBeVisible();
     await expect(page.getByText("Not ready for remote staging. Remaining work:")).toBeVisible();
-    await expect(page.getByText(/^mpa-ebay-[a-f0-9]{32}$/)).toBeVisible();
+    await expect(review.getByText(/^mpa-ebay-[a-f0-9]{32}$/)).toBeVisible();
     expect(bodies.join(" ")).not.toMatch(/fake-application-|fake-access-|fake-refresh-|ciphertext|authTag/);
     expect(await page.evaluate(() => ({ local: Object.keys(localStorage).length, session: Object.keys(sessionStorage).length }))).toEqual({ local: 0, session: 0 });
     const loaded = await stats(); expect(loaded.metadataReads).toBeGreaterThan(before.metadataReads);

@@ -87,6 +87,8 @@ See [eBay HTTPS, security boundaries and acceptance evidence](docs/ebay-oauth.md
 
 ### Read-only eBay preparation
 
+From a saved draft, choose **Prepare eBay review** to see a [local unpublished offer preview](docs/ebay-preparation.md#unpublished-offer-preview-without-a-connection) without photos or an eBay connection. It creates no remote inventory item, offer or listing.
+
 Open `/listings/[id]/ebay` and explicitly load categories, browse to a verified leaf, select an allowed used condition and provide required item aspects. **Prepare eBay review** refreshes authoritative metadata and validates a pure review with a stable SKU, positive USD decimal price and quantity one. Page navigation and ordinary saves make no provider calls. This first Stage 9B slice uses a server-only base-scope application token for metadata; seller OAuth scopes are unchanged. It exports no photos, stages no inventory and creates no publication record. See [preparation boundaries and remaining dependencies](docs/ebay-preparation.md).
 
 The separate [internal Inventory Item planner](docs/ebay-inventory-planner.md) reuses that mapping for a local item draft, ordered logical photos and explicit snapshot/media blockers. Pure preflight, reconciliation and cleanup decisions retain ownership, uncertainty and external-client race warnings. It has no route, UI, persistence or provider gateway; `canStage` and `canDelete` stay false. It neither admits real media nor stages/deletes Inventory Items.

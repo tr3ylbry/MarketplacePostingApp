@@ -4,6 +4,7 @@ import { requireUser } from "../../../../auth/session";
 import { listingService } from "../../../../application/server";
 import { ebayService } from "../../../../application/ebayServer";
 import { safeEbayError } from "../../../../application/ebayConnection";
+import { UnpublishedOfferPreview } from "../../../../features/ebay/UnpublishedOfferPreview";
 import { EbayPreparation } from "../../../../features/ebay/EbayPreparation";
 import { EbaySellerReadiness } from "../../../../features/ebay/EbaySellerReadiness";
 import { EbayPrivatePhotos } from "../../../../features/ebay/EbayPrivatePhotos";
@@ -16,17 +17,28 @@ export default async function EbayPreparationPage({ params }: { params: Promise<
   const user = await requireUser();
   const listing = await listingService().getListing(user.id, id);
   if (!listing) notFound();
+  let preparation;
   try {
     // Local persisted state only. No metadata/token/provider request on render.
     const status = await ebayService().status(user.id);
     const connected = status.state === "connected" || status.state === "expired";
     const reviewKey = id + ":" + listing.updatedAt + ":" + status.state + ":" + status.connectedAt;
-    return <><EbayPreparation key={reviewKey} listingId={id} version={listing.updatedAt} brand={listing.attributes.brand}
-      model={listing.attributes.model} connected={connected} />
+    preparation = <>
+      <EbayPreparation key={reviewKey} listingId={id} version={listing.updatedAt} brand={listing.attributes.brand}
+        model={listing.attributes.model} connected={connected} />
       <EbaySellerReadiness key={reviewKey} listingId={id} version={listing.updatedAt} connected={connected} authorized={status.readinessAuthorized} />
       <EbayPrivatePhotos key={reviewKey} listingId={id} version={listing.updatedAt} connected={connected} simulationAvailable={mediaRuntime().enabled} photos={listing.images.map(image => ({ id: image.id, order: image.order,
-        name: imageName(image), supported: image.source.kind === "vercel-blob" && ["image/jpeg", "image/png"].includes(image.source.contentType) }))} /></>;
+        name: imageName(image), supported: image.source.kind === "vercel-blob" && ["image/jpeg", "image/png"].includes(image.source.contentType) }))} />
+    </>;
   } catch (error) {
-    return <section className="panel"><h2>eBay preparation — SANDBOX</h2><p role="alert">{safeEbayError(error)}</p><Link href="/settings/integrations/ebay">eBay connection settings</Link></section>;
+    preparation = <section className="panel">
+      <h2>eBay preparation — SANDBOX</h2>
+      <p role="alert">{safeEbayError(error)}</p>
+      <Link href="/settings/integrations/ebay">eBay connection settings</Link>
+    </section>;
   }
+  return <div className="panel-stack">
+    <UnpublishedOfferPreview listing={listing} />
+    {preparation}
+  </div>;
 }
