@@ -2,12 +2,15 @@
 
 The immediate target is one privately managed listing with explicit marketplace actions. A passing offline build allows review. It cannot verify a seller account, authorize a marketplace write or establish hosted readiness.
 
+[See the synthetic demo](demo/README.md) and [run the recovery rehearsal](release-operations.md). The local release, private hosting and permission to contact a marketplace are separate decisions.
+
 ## Local release review
 
 | Check | Evidence required | Stop or recovery |
 | --- | --- | --- |
 | Saved inventory | An owner can create, edit, change local status, filter by status and title, reopen and remove synthetic inventory. A second owner cannot read it. | Preserve the current edit on errors. Review newer fields and choose overlapping values. Verify stale deletes leave photos intact. |
 | Marketplace selection | Change destinations, save and reload. Check hidden fields, private files and existing links survive. ZIP entries follow saved order and folder limits. | Choose separate numbered parts for an oversized ZIP. Check originals for private metadata before manual sharing. |
+| Manual posts | Combine destination, status and title filters. Mark one manual site, reload and confirm other notes remain independent. | Check outstanding ads after sale or deselection. Clearing a note must leave imported history alone. |
 | Reverb | Review an explicit draft, check it, handle a missing draft and verify deliberate replacement with fakes. Compare provider counters across local edits and navigation. | An uncertain create needs status reconciliation. Conflicting shop or listing identity requires private review. Never infer a missing draft from an empty local result. |
 | eBay | Review the local US offer without a photo. In the isolated build test creation, verification by saved ID, uncertain creation and guarded simulated removal. | No ordinary Inventory writes or publication. Without a confirmed ID, preserve the attempt and do not try a second creation. |
 | Failure handling | Confirm sign-out, replay rejection, session expiry, cancellation and the absence of extra requests. | Stop on missing history. Never edit a consumed action to restart it. |
