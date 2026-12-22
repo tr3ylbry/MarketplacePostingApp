@@ -43,10 +43,11 @@ export class DrizzleListingRepository implements ListingRepository {
 
   async listInventory(ownerId: OwnerId, input: InventoryQuery): Promise<InventoryPage> {
     ownerIdSchema.parse(ownerId);
-    const { query, page: requestedPage } = inventoryQuerySchema.parse(input);
+    const { query, page: requestedPage, status } = inventoryQuerySchema.parse(input);
     // Explicit ! escaping makes %, _ and ! literal; backslash is ordinary text.
     const pattern = `%${query.replace(/[!%_]/g, "!$&")}%`;
-    const predicate = and(eq(listings.ownerId, ownerId), query ? sql`${listings.title} ilike ${pattern} escape '!'` : undefined);
+    const predicate = and(eq(listings.ownerId, ownerId), query ? sql`${listings.title} ilike ${pattern} escape '!'` : undefined,
+      status ? eq(listings.status, status) : undefined);
     return this.db.transaction(async tx => {
       const [{ total }] = await tx.select({ total: count() }).from(listings).where(predicate);
       if (!Number.isSafeInteger(total) || total < 0) throw new Error("Inventory count is unsupported.");
@@ -90,6 +91,16 @@ export class DrizzleListingRepository implements ListingRepository {
       if (publications.length) await tx.insert(marketplaceListings).values(publications);
     });
     return listing;
+  }
+
+  async changeStatus(ownerId: OwnerId, id: string, status: Listing["status"], expectedUpdatedAt: string) {
+    ownerIdSchema.parse(ownerId);
+    // Never replace child rows or infer publication from a local status.
+    const [updated] = await this.db.update(listings).set({
+      status, updatedAt: sql`greatest(clock_timestamp(), ${listings.updatedAt} + interval '1 millisecond')`,
+    }).where(and(eq(listings.ownerId, ownerId), eq(listings.id, id), eq(listings.updatedAt, expectedUpdatedAt)))
+      .returning({ id: listings.id });
+    if (!updated) throw new ListingConflictError();
   }
 
   async delete(ownerId: OwnerId, id: string, expectedUpdatedAt?: string) {

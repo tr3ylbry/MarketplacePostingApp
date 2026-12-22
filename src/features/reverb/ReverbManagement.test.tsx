@@ -15,7 +15,7 @@ vi.mock("../../app/settings/integrations/reverb/actions", () => ({
   loadReverbOptions: mocks.load, refreshReverbStatus: mocks.refresh, deleteReverbDraft: mocks.remove,
   prepareReverb: vi.fn(), createReverbDraft: mocks.createDraft,
 }));
-const state = { environment: "sandbox" as const, connected: true, shopName: "Test shop", publication: undefined };
+const state = { closed: false, environment: "sandbox" as const, connected: true, shopName: "Test shop", publication: undefined };
 beforeEach(() => { vi.clearAllMocks(); mocks.localState.mockResolvedValue(state); });
 it("server page rendering and hydration never call provider methods or actions", async () => {
   render(await ReverbDraftPage({ params: Promise.resolve({ id: "listing" }) }));

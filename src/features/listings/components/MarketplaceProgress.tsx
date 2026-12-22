@@ -1,5 +1,5 @@
 import Link from "next/link";
-import type { Listing } from "../../../domain/listing";
+import { isClosedListing, type Listing } from "../../../domain/listing";
 import type { reverbDraftSnapshot } from "../../../application/reverbServer";
 import { planUnpublishedOffer } from "../../../application/ebayUnpublishedOffer";
 import { offerIssues } from "../../ebay/UnpublishedOfferPreview";
@@ -39,6 +39,7 @@ function ReverbStatus({ listing, snapshot }: { listing: Listing; snapshot: Snaps
         {new Date(record.providerCheckedAt).toUTCString()}</time></p>}
     </>;
   }
+  if (isClosedListing(listing.status)) return <p>Sold or archived locally. New drafts are unavailable.</p>;
   const needs = [];
   if (!listing.attributes.brand) needs.push("brand");
   if (!listing.attributes.model) needs.push("model");
@@ -56,7 +57,7 @@ export function MarketplaceProgress({ listing, reverb }: { listing: Listing; rev
   const base = "/listings/" + encodeURIComponent(listing.id);
   const { issue } = planUnpublishedOffer(listing);
   const photos = listing.images.filter(image => image.source.kind === "vercel-blob").length;
-  const reviewReverb = reverb?.attempted || listing.marketplaceListings.some(row => row.marketplace === "reverb" &&
+  const reviewReverb = isClosedListing(listing.status) || reverb?.attempted || listing.marketplaceListings.some(row => row.marketplace === "reverb" &&
     (row.externalListingId || row.providerState || row.providerEnvironment));
   return <section aria-labelledby="marketplace-progress" className="panel">
     <h2 id="marketplace-progress">Marketplace progress</h2>

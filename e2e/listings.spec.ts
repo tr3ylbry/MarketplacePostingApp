@@ -355,7 +355,7 @@ test("two editors reconcile changes explicitly and stale deletion leaves the new
   await expect(second.getByText("Saved!", { exact: true })).toBeVisible();
   page.once("dialog", dialog => dialog.accept());
   await page.getByRole("button", { name: "Delete", exact: true }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "review it before deleting" })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "review it before continuing" })).toBeVisible();
   await page.getByRole("button", { name: "Save Changes" }).click();
   await expect(page.getByRole("heading", { name: "Review newer changes" })).toBeFocused();
   const apply = page.getByRole("button", { name: "Apply to editor" });

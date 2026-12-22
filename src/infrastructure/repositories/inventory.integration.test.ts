@@ -147,3 +147,23 @@ it("uses one repeatable-read snapshot when a matching row is deleted after the c
   expect(fresh).toMatchObject({ matchingCount: 25, page: 1 });
   expect(fresh.items).toHaveLength(25);
 });
+
+it("changes only local status under the expected version and paginates the owner's filtered rows", async () => {
+  const rows = await seed(owner, Array.from({ length: 28 }, (_, i) => i === 27 ? "Different" : "Local guitar " + i));
+  const [foreign] = await seed(other, ["Local guitar foreign"]);
+  await expect(repository.changeStatus(owner, foreign.id, "sold", foreign.updatedAt)).rejects.toThrow(/changed/);
+  for (const row of [...rows.slice(1), foreign]) {
+    await repository.changeStatus(row === foreign ? other : owner, row.id, "sold", row.updatedAt);
+  }
+  const stale = rows[1];
+  await expect(repository.changeStatus(owner, stale.id, "draft", stale.updatedAt)).rejects.toThrow(/changed/);
+  await expect(repository.update(owner, stale, stale.updatedAt)).rejects.toThrow(/changed/);
+  const saved = (await repository.getById(owner, stale.id))!;
+  expect(saved).toEqual({ ...stale, updatedAt: saved.updatedAt, status: "sold" });
+  expect(Date.parse(saved.updatedAt)).toBeGreaterThan(Date.parse(stale.updatedAt));
+  const page = await repository.listInventory(owner, { status: "sold", query: "guitar", page: 10 });
+  expect(page).toMatchObject({ page: 2, totalPages: 2, matchingCount: 26, items: [{ id: rows[26].id }] });
+  await repository.changeStatus(owner, saved.id, "draft", saved.updatedAt);
+  expect(await repository.listInventory(owner, { status: "sold", query: "guitar", page: 2 }))
+    .toMatchObject({ page: 1, totalPages: 1, matchingCount: 25 });
+});

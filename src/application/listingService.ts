@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createListing, listingInputSchema, listingSchema, updateListing } from "../domain/listing";
+import { createListing, listingInputSchema, listingSchema, listingStatusSchema, updateListing } from "../domain/listing";
 import { imagesFromNames } from "../domain/listingImage";
 import { ListingConflictError, type ListingRepository } from "./listingRepository";
 import { ownerIdSchema, type OwnerId } from "./owner";
@@ -38,6 +38,10 @@ export function createListingService(repository: ListingRepository, storage?: Im
       // not remove/replace stored objects by submitting a list of filenames.
       updated.images = current.images;
       return repository.update(ownerId, listingSchema.parse(updated), expectedUpdatedAt);
+    },
+    async changeStatus(ownerId: OwnerId, id: string, status: unknown, expectedUpdatedAt: string) {
+      await repository.changeStatus(ownerIdSchema.parse(ownerId), idSchema.parse(id),
+        listingStatusSchema.parse(status), z.iso.datetime().parse(expectedUpdatedAt));
     },
     async deleteListing(ownerId: OwnerId, id: string, expectedUpdatedAt?: string) {
       const paths = await repository.delete(ownerIdSchema.parse(ownerId), idSchema.parse(id), expectedUpdatedAt);

@@ -394,3 +394,21 @@ it("projects only owner-scoped local status and preserves uncertainty across mis
   expect(gateway.createDraft).not.toHaveBeenCalled();
   expect(gateway.findBySku).not.toHaveBeenCalled();
 });
+
+it.each(["sold", "archived"] as const)("blocks new Reverb drafts on %s while retaining reconciliation", async status => {
+  const prepared = await review();
+  const listing = (await listings.getById(a, listingId))!;
+  await listings.changeStatus(a, listingId, status, listing.updatedAt);
+  vi.clearAllMocks();
+  await expect(service.createDraft(a, prepared.reviewId)).rejects.toThrow();
+  await expect(service.options(a, listingId)).rejects.toThrow(/Sold or archived/);
+  await expect(review()).rejects.toThrow(/Sold or archived/);
+  expect((await service.localState(a, listingId)).closed).toBe(true);
+  expect(gateway.shop).not.toHaveBeenCalled();
+  expect(gateway.createDraft).not.toHaveBeenCalled();
+  expect(gateway.findBySku).not.toHaveBeenCalled();
+  expect(images.createProviderReadAccess).not.toHaveBeenCalled();
+  await service.refresh(a, listingId);
+  expect(gateway.findBySku).toHaveBeenCalledOnce();
+  expect((await listings.getById(a, listingId))?.status).toBe(status);
+});

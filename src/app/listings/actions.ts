@@ -16,7 +16,7 @@ async function perform<T>(operation: (ownerId: string) => Promise<T>, editedId?:
   } catch (error) {
     if (error instanceof ZodError) return { ok: false as const, error: "Invalid listing data. Check required fields, amounts, and image metadata." };
     if (error instanceof ListingConflictError) {
-      if (!editedId) return { ok: false as const, error: "This listing changed. Reload and review it before deleting." };
+      if (!editedId) return { ok: false as const, error: "This listing changed. Reload and review it before continuing." };
       const latest = await listingService().getListing(user.id, editedId).catch(() => null);
       return { ok: false as const, error: latest ? "A newer copy is available." :
         "This listing is no longer available for editing. Your edits are still here.", latest };
@@ -32,6 +32,9 @@ export async function createListingAction(input: unknown) {
 }
 export async function updateListingAction(id: string, input: unknown, expectedUpdatedAt: string) {
   return perform(ownerId => listingService().updateListing(ownerId, id, input, expectedUpdatedAt), id);
+}
+export async function changeListingStatusAction(id: string, status: string, version: string) {
+  return perform(ownerId => listingService().changeStatus(ownerId, id, status, version));
 }
 export async function deleteListingAction(id: string, version: string) {
   // Never allow an omitted or malformed browser version to request unconditional deletion.

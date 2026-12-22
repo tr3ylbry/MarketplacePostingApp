@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isClosedListing } from "../domain/listing";
 import type { ListingRepository } from "./listingRepository";
 import { ListingUnavailableError } from "./listingRepository";
 import { ownerIdSchema } from "./owner";
@@ -35,10 +36,15 @@ export function createReverbService(repo: ReverbRepository, listings: ListingRep
     ownerIdSchema.parse(owner); z.string().min(1).max(200).parse(id);
     const listing = await listings.getById(owner, id); if (!listing) throw new ListingUnavailableError(); return listing;
   }
+  async function openListing(owner: string, id: string) {
+    const listing = await owned(owner, id);
+    if (isClosedListing(listing.status)) throw new ReverbDraftError("Sold or archived items cannot start a Reverb draft. Review the local status first.");
+    return listing;
+  }
   async function localState(owner: string, id: string) {
     const listing = await owned(owner, id); const c = await repo.connection(owner, environment);
     const publication = listing.marketplaceListings.find(p => p.marketplace === "reverb" && p.providerEnvironment === environment && p.providerShopId === c?.shopId);
-    return { environment, connected: !!c && !c.needsReconnect, shopName: c?.shopName, publication };
+    return { environment, connected: !!c && !c.needsReconnect, shopName: c?.shopName, publication, closed: isClosedListing(listing.status) };
   }
   function match(claim: ManagementClaim, sku: string, matches: ReverbRemoteListing[]) {
     if (matches.length > 1) throw new ReverbDraftError("Multiple Reverb listings match this SKU. Resolve duplicates manually on Reverb.");
@@ -92,14 +98,14 @@ export function createReverbService(repo: ReverbRepository, listings: ListingRep
     },
     async disconnect(owner: string) { ownerIdSchema.parse(owner); await repo.disconnect(owner, environment); },
     async options(owner: string, id: string) {
-      const listing = await owned(owner, id); const c = await connected(owner);
+      const listing = await openListing(owner, id); const c = await connected(owner);
       const [shop, categories, conditions] = await provider(c, token => Promise.all([gateway.shop(token), gateway.categories(token), gateway.conditions(token)]));
       if (shop.id !== c.shopId) throw new ReverbDraftError("Reverb shop changed. Reconnect first.");
       return { environment, shopName: shop.name, categories, conditions, shippingProfiles: shop.shippingProfiles,
         shippingRate: listing.shippingRate?.amount, unavailableImages: listing.images.filter(i => i.source.kind === "filename").length };
     },
     async prepare(owner: string, id: string, input: unknown) {
-      const choice = choiceSchema.parse(input); const listing = await owned(owner, id); const c = await connected(owner);
+      const choice = choiceSchema.parse(input); const listing = await openListing(owner, id); const c = await connected(owner);
       const [shop, categories, conditions] = await provider(c, token => Promise.all([gateway.shop(token), gateway.categories(token), gateway.conditions(token)]));
       const category = categories.find(v => v.id === choice.categoryId), condition = conditions.find(v => v.id === choice.conditionId);
       const shippingProfile = choice.shippingProfileId ? shop.shippingProfiles.find(v => v.id === choice.shippingProfileId) : undefined;
@@ -115,7 +121,7 @@ export function createReverbService(repo: ReverbRepository, listings: ListingRep
       ownerIdSchema.parse(owner); z.uuid().parse(reviewId);
       const claim = await repo.claim(owner, environment, reviewId);
       try {
-        const listing = await owned(owner, claim.review.listingId); const c = await connected(owner);
+        const listing = await openListing(owner, claim.review.listingId); const c = await connected(owner);
         if (c.version !== claim.review.connectionVersion || listing.updatedAt !== claim.review.listingVersion) throw new ReverbDraftError("Listing or connection changed. Prepare again.");
         const sku = reverbSku(listing.id);
         const accept = (matches: ReverbRemoteListing[]) => {

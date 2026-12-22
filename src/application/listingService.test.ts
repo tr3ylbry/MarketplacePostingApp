@@ -7,7 +7,7 @@ function setup() {
   const repository: ListingRepository = {
     list: vi.fn().mockResolvedValue([]), listInventory: vi.fn(), getById: vi.fn().mockResolvedValue(null),
     create: vi.fn(async (_ownerId, value) => value), update: vi.fn(async (_ownerId, value) => value),
-    delete: vi.fn().mockResolvedValue(undefined), importListings: vi.fn().mockResolvedValue({ imported: 1, skipped: 0 }),
+    changeStatus: vi.fn(), delete: vi.fn().mockResolvedValue(undefined), importListings: vi.fn().mockResolvedValue({ imported: 1, skipped: 0 }),
   };
   return { repository, service: createListingService(repository) };
 }
@@ -64,4 +64,17 @@ it("rejects missing and migration-holder identities before persistence", async (
   }
   expect(repository.create).not.toHaveBeenCalled();
   expect(repository.list).not.toHaveBeenCalled();
+});
+
+it("restricts local status updates to a validated version and known status", async () => {
+  const { repository, service } = setup();
+  const current = listingFixture();
+  for (const bad of ["published", "SOLD", null, { status: "sold" }]) {
+    await expect(service.changeStatus(ownerId, current.id, bad, current.updatedAt)).rejects.toThrow();
+  }
+  await expect(service.changeStatus(ownerId, current.id, "draft", "")).rejects.toThrow();
+  expect(repository.changeStatus).not.toHaveBeenCalled();
+  await service.changeStatus(ownerId, current.id, "sold", current.updatedAt);
+  expect(repository.changeStatus).toHaveBeenCalledWith(ownerId, current.id, "sold", current.updatedAt);
+  expect(repository.update).not.toHaveBeenCalled();
 });
