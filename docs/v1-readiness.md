@@ -34,7 +34,9 @@ For a disposable rehearsal, use a fresh private PostgreSQL instance with no moun
 
 For real recovery, first suspend mutations and cleanup. Preserve the old database, retained objects and evidence. Restore offline to a separate target only under explicit approval. Check database identity, migration history, role permissions, private object inventory and key availability independently. Reconcile the gap after the backup. Missing later actions, conflicting evidence or lost key material keep affected operations blocked. Never use a rollback to clear uncertainty or silently replay work.
 
-## Before any hosted preview
+## Before hosting the application
+
+The [private sample plan](private-preview.md) covers a synthetic file only. The following gates still apply to the working application.
 
 The supported workflow is local. The following work requires a separate environment decision and verification.
 

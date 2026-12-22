@@ -31,7 +31,9 @@ This exercise checks a database snapshot in isolation. It does not recover objec
 4. **Reconcile the gap.** Treat missing later requests, mismatched shop identities, unresolved uploads and unknown offers as potentially submitted. Preserve evidence outside the rollback window. Never clear a fence or retry from a missing row. Separate authorization is needed for external checks.
 5. **Decide.** Record the verified snapshot time, potential loss window, unresolved actions and owners responsible. Reopen only reviewed functions with a named decision maker. Keep affected writes closed when history is incomplete.
 
-## Private preview decision
+## Private application preview decision
+
+For a static walkthrough only, follow the [zero-cost private sample plan](private-preview.md). The working app still requires every gate below.
 
 | Before any preview | Evidence the reviewer needs | If missing |
 | --- | --- | --- |
