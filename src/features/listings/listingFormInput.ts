@@ -1,3 +1,4 @@
+import { parseListingAmount } from "../../domain/money";
 import type { PlatformSiteKey } from "../../domain/listing";
 import { reverbRequiredErrors } from "../../platforms/reverbValidation";
 
@@ -19,7 +20,8 @@ export interface CreateListingInput {
   reverbAdditionalSubcategory: string;
   title: string;
   description: string;
-  price: number;
+  // Saved values are numeric. Preserve the draft verbatim until it is valid.
+  price: number | string;
   condition: string;
   youtubeLink: string;
   purchasePrice: string;
@@ -36,6 +38,10 @@ export interface CreateListingInput {
 
 const MAX_TEXT_FIELD_LENGTH = 35;
 const MAX_IMAGE_COUNT = 40;
+
+export function invalidOptionalAmount(value: string) {
+  return value.trim() !== "" && !Number.isFinite(parseListingAmount(value));
+}
 
 function hasPlatform(input: CreateListingInput, platform: PlatformSiteKey) {
   return input.selectedPlatforms.includes(platform);
@@ -55,8 +61,6 @@ export function validateListingInput(input: CreateListingInput): string[] {
     ["Title", input.title],
     ["Condition", input.condition],
     ["YouTube link", input.youtubeLink],
-    ["Purchase price", input.purchasePrice],
-    ["Shipping rate", input.shippingRate],
     ["City", input.craigslistCity],
     ["Zip code", input.craigslistZipCode],
     ["Size / dimensions", input.craigslistSizeDimensions],
@@ -78,23 +82,27 @@ export function validateListingInput(input: CreateListingInput): string[] {
     errors.push("Description must be at least 20 characters.");
   }
 
-  if (!Number.isFinite(input.price) || input.price <= 0) {
+  const price = parseListingAmount(input.price);
+  if (!Number.isFinite(price) && String(input.price).trim()) {
+    errors.push("Price must be a USD amount with at most two decimal places.");
+  } else if (!(price > 0)) {
     errors.push("Price must be greater than 0.");
   }
 
   if (usesReverb) {
     const required = reverbRequiredErrors({
       brand: input.brand, model: input.model,
-      shippingRate: input.shippingRate.trim() ? { amount: Number(input.shippingRate), currency: "USD" } : undefined,
+      shippingRate: input.shippingRate.trim() ? { amount: parseListingAmount(input.shippingRate), currency: "USD" } : undefined,
     });
     // Preserve V1 save rules; full readiness (including category) is shown in preview.
     for (const field of ["model", "brand", "shippingRate"] as const) {
+      if (field === "shippingRate" && input.shippingRate.trim()) continue;
       if (required[field]) errors.push(required[field]);
     }
   }
-  for (const [label, value] of [["Purchase price", input.purchasePrice], ["Shipping rate", input.shippingRate]]) {
-    if (value.trim() && (!Number.isFinite(Number(value)) || Number(value) < 0)) {
-      errors.push(`${label} must be a non-negative number.`);
+  for (const [label, value] of [["What You Paid", input.purchasePrice], ["Shipping rate", input.shippingRate]]) {
+    if (invalidOptionalAmount(value)) {
+      errors.push(`${label} must be a non-negative USD amount with at most two decimal places.${usesReverb ? "" : " Select Reverb to correct it."}`);
     }
   }
 

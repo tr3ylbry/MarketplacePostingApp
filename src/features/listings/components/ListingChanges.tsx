@@ -1,15 +1,22 @@
 import { useEffect, useRef, useState } from "react";
+import { parseListingAmount } from "../../../domain/money";
 import type { Listing } from "../../../domain/listing";
 import type { CreateListingInput } from "../listingFormInput";
 import { toFormInput } from "../listingFormMapping";
 
 type Field = keyof CreateListingInput;
-const same = (a: CreateListingInput[Field], b: CreateListingInput[Field]) =>
-  Array.isArray(a) ? Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]) : a === b;
+function same(key: Field, left: CreateListingInput, right: CreateListingInput) {
+  if (key === "price" || key === "purchasePrice" || key === "shippingRate") {
+    // Enter can submit before blur. A formatting difference is not a conflict.
+    return left[key] === right[key] || parseListingAmount(left[key]) === parseListingAmount(right[key]);
+  }
+  const a = left[key], b = right[key];
+  return Array.isArray(a) ? Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]) : a === b;
+}
 
 function changedFields(base: Listing, latest: Listing) {
   const before = toFormInput(base), after = toFormInput(latest);
-  return (Object.keys(before) as Field[]).filter(key => key !== "imageNames" && !same(before[key], after[key]));
+  return (Object.keys(before) as Field[]).filter(key => key !== "imageNames" && !same(key, before, after));
 }
 
 // A photo response contains the entire latest listing. Its version is safe
@@ -32,7 +39,7 @@ export function ListingChanges({ base, latest, draft, apply, cancel }: {
   const [choices, setChoices] = useState<Partial<Record<Field, "mine" | "saved">>>({});
   const saved = toFormInput(latest), original = toFormInput(base);
   const changed = changedFields(base, latest);
-  const conflicts = changed.filter(key => !same(draft[key], original[key]) && !same(draft[key], saved[key]));
+  const conflicts = changed.filter(key => !same(key, draft, original) && !same(key, draft, saved));
   const complete = conflicts.every(key => choices[key]);
   function combine() {
     if (!complete) return;

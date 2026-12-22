@@ -124,3 +124,83 @@ it("requires a choice for conflicting fields and checks the reviewed version on 
   }), latest.updatedAt);
   expect(replace).not.toHaveBeenCalled();
 });
+
+it("keeps the decimal point while typing and sends exact cents without requiring blur", async () => {
+  const listing = listingFixture();
+  update.mockResolvedValueOnce({ ok: true, data: listing });
+  render(<ListingEditor initialListing={listing} />);
+  const price = screen.getByLabelText(/^Price/) as HTMLInputElement;
+  fireEvent.change(price, { target: { value: "" } });
+  for (const character of "19.95") {
+    fireEvent.change(price, { target: { value: price.value + character } });
+  }
+  expect(price).toHaveValue("19.95");
+  fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+  await screen.findByText("Saved!");
+  expect(update).toHaveBeenCalledWith(listing.id, expect.objectContaining({
+    askingPrice: { amount: 19.95, currency: "USD" },
+  }), listing.updatedAt);
+});
+
+it("keeps invalid amounts visible for repair and never silently alters the value", async () => {
+  const listing = listingFixture();
+  update.mockResolvedValueOnce({ ok: true, data: listing });
+  render(<ListingEditor initialListing={listing} />);
+  const price = screen.getByLabelText(/^Price/);
+  const rate = screen.getByLabelText(/Shipping Rate/);
+  const paid = screen.getByLabelText(/What You Paid/);
+  for (const [field, value] of [[price, "1e3"], [rate, "-9.99"], [paid, "12.345"]] as const) {
+    fireEvent.change(field, { target: { value } });
+    fireEvent.blur(field);
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+  expect(update).not.toHaveBeenCalled();
+  expect(price).toHaveValue("1e3");
+  expect(rate).toHaveValue("-9.99");
+  expect(paid).toHaveValue("12.345");
+  const errors = screen.getByRole("alert", { name: "Complete These Fields" });
+  expect(errors).toHaveFocus();
+  for (const field of [price, rate, paid]) expect(field).toHaveAttribute("aria-invalid", "true");
+  fireEvent.change(price, { target: { value: "$1,234.50" } });
+  fireEvent.change(rate, { target: { value: "0" } });
+  fireEvent.change(paid, { target: { value: ".50" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+  await screen.findByText("Saved!");
+  expect(update).toHaveBeenCalledWith(listing.id, expect.objectContaining({
+    askingPrice: { amount: 1234.5, currency: "USD" },
+    acquisitionCost: { amount: 0.5, currency: "USD" },
+    shippingRate: { amount: 0, currency: "USD" },
+  }), listing.updatedAt);
+});
+
+it("recognizes equivalent USD drafts but requires a choice for different cents", async () => {
+  const original = listingFixture();
+  const latest = { ...original, updatedAt: "2031-01-01T00:00:00.000Z",
+    askingPrice: { ...original.askingPrice, amount: 250.01 },
+    shippingRate: { ...original.askingPrice, amount: 9 } };
+  update.mockResolvedValueOnce({ ok: false, latest });
+  render(<ListingEditor initialListing={original} />);
+  fireEvent.change(screen.getByLabelText(/^Price/), { target: { value: "250.02" } });
+  fireEvent.change(screen.getByLabelText(/Shipping Rate/), { target: { value: "$9.00" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+  await screen.findByRole("heading", { name: "Review newer changes" });
+  expect(screen.getAllByRole("radio")).toHaveLength(2);
+  const apply = screen.getByRole("button", { name: "Apply to editor" });
+  expect(apply).toBeDisabled();
+  fireEvent.click(screen.getByRole("radio", { name: /Latest saved · 250.01/ }));
+  fireEvent.click(apply);
+  expect(screen.getByLabelText(/^Price/)).toHaveValue("250.01");
+  expect(screen.getByLabelText(/Shipping Rate/)).toHaveValue("9.00");
+});
+
+it("keeps a malformed hidden amount recoverable after deselecting Reverb", () => {
+  render(<ListingEditor initialListing={listingFixture()} />);
+  fireEvent.change(screen.getByLabelText(/What You Paid/), { target: { value: "12,34" } });
+  const reverb = screen.getByRole("checkbox", { name: "Reverb" });
+  fireEvent.click(reverb);
+  fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("Select Reverb to correct it.");
+  expect(update).not.toHaveBeenCalled();
+  fireEvent.click(reverb);
+  expect(screen.getByLabelText(/What You Paid/)).toHaveValue("12,34");
+});
