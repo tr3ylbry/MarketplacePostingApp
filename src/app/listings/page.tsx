@@ -17,16 +17,16 @@ export default async function ListingsPage({ searchParams }: { searchParams: Pro
   let retryHref: string | undefined;
   if (!error) {
     // Redirect outside the database error handler so Next's control flow propagates.
-    if (!isCanonicalInventoryLocation(params, request.query, request.page, request.status)) redirect(inventoryHref(request.query, request.page, request.status));
-    try { inventory = await listingService().listInventory(user.id, { query: request.query, page: request.page, status: request.status }); }
+    if (!isCanonicalInventoryLocation(params, request.query, request.page, request.status, request.destination)) redirect(inventoryHref(request.query, request.page, request.status, request.destination));
+    try { inventory = await listingService().listInventory(user.id, { query: request.query, page: request.page, status: request.status, destination: request.destination }); }
     catch {
       error = "Saved inventory could not be loaded. Try again or clear the search.";
-      retryHref = inventoryHref(request.query, request.page, request.status);
+      retryHref = inventoryHref(request.query, request.page, request.status, request.destination);
     }
-    if (inventory && inventory.page !== request.page) redirect(inventoryHref(request.query, inventory.page, request.status));
+    if (inventory && inventory.page !== request.page) redirect(inventoryHref(request.query, inventory.page, request.status, request.destination));
   }
   return <section className="panel-stack">
     <div className="panel panel-stack"><Link className="primary-button" href="/listings/new">Create New Listing</Link><ImportLocalListings /></div>
-    <ListingDashboard inventory={inventory} query={request.query} status={request.status} error={error} invalidSearch={!!request.error} retryHref={retryHref} />
+    <ListingDashboard inventory={inventory} query={request.query} status={request.status} destination={request.destination} error={error} invalidSearch={!!request.error} retryHref={retryHref} />
   </section>;
 }

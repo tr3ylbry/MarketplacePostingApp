@@ -153,7 +153,7 @@ export function PlatformPreview({ listing, onBack }: PlatformPreviewProps) {
   const adapter = filteredAdapters[clampedAdapterIndex];
   const draft = adapter.createDraft(activeListing);
   const validation = adapter.validate(activeListing);
-  const formatted = { ...draft, notes: [...validation.errors, ...validation.warnings, ...draft.notes] };
+  const formatted = { ...draft, notes: [...validation.warnings, ...draft.notes] };
   const previewSites = adapter.sites.filter(site => activeListing.selectedPlatforms.includes(site));
 
   async function handleCopy(fieldKey: string, value: string) {
@@ -175,10 +175,10 @@ export function PlatformPreview({ listing, onBack }: PlatformPreviewProps) {
   }
 
   return (
-    <section className="panel">
+    <section className="panel" id="manual-preview" tabIndex={-1}>
       <div className="panel-header">
         <div>
-          <p className="panel-kicker">Adapter Output</p>
+          <p className="panel-kicker">Manual posting</p>
           <h2 className="preview-title">
             {previewSites.map((site, index) => (
               <span key={site}>
@@ -214,7 +214,19 @@ export function PlatformPreview({ listing, onBack }: PlatformPreviewProps) {
         </div>
       </div>
 
+      {filteredAdapters.length > 1 && <div role="group" aria-label="Choose a preview" className="preview-picker">
+        {filteredAdapters.map((choice, index) => (
+          <button key={choice.key} className="secondary-button" type="button"
+            aria-pressed={index === clampedAdapterIndex} onClick={() => setSelectedAdapterIndex(index)}>
+            {choice.sites.filter(site => listing.selectedPlatforms.includes(site)).map(site => platformSiteMeta[site].label).join(" / ")}
+          </button>
+        ))}
+      </div>}
       <p>Local preview only. Saving or copying this text does not create or update a marketplace listing.</p>
+      {validation.errors.length > 0 && <div className="notes-box">
+        <strong>Check these fields before posting</strong>
+        <ul>{validation.errors.map(issue => <li key={issue}>{issue}</li>)}</ul>
+      </div>}
       {copiedFieldKey ? <p role="status">Preview text copied.</p> : null}
       {copyError ? <p role="alert">{copyError}</p> : null}
 

@@ -54,3 +54,14 @@ it("preserves local status alongside title and pagination and rejects ambiguous 
     expect(readInventoryLocation({ status }).error).toMatch(/status/);
   }
 });
+
+it("round-trips a selected destination with other filters and rejects repeated or unknown sites", () => {
+  const params = { destination: "facebook-marketplace", q: "Keys", page: "2", status: "active" };
+  expect(readInventoryLocation(params)).toMatchObject({ destination: "facebook-marketplace", page: 2, status: "active" });
+  expect(isCanonicalInventoryLocation(params, "Keys", 2, "active", "facebook-marketplace")).toBe(true);
+  expect(inventoryHref("Keys", 2, "active", "facebook-marketplace")).toBe("/listings?q=Keys&status=active&destination=facebook-marketplace&page=2");
+  for (const destination of [["ebay", "reverb"], "unknown"]) {
+    expect(readInventoryLocation({ destination }).error).toMatch(/destination/);
+    expect(inventoryQuerySchema.safeParse({ destination }).success).toBe(false);
+  }
+});

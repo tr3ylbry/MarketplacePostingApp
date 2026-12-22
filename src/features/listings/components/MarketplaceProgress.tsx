@@ -1,4 +1,7 @@
 import Link from "next/link";
+import { isManualNote, manualSiteSchema } from "../../../domain/marketplaceListing";
+import { marketplaceMappers } from "../../../platforms";
+import { ManualPosts, type ManualEntry } from "./ManualPosts";
 import { isClosedListing, type Listing } from "../../../domain/listing";
 import type { reverbDraftSnapshot } from "../../../application/reverbServer";
 import { planUnpublishedOffer } from "../../../application/ebayUnpublishedOffer";
@@ -57,11 +60,20 @@ export function MarketplaceProgress({ listing, reverb }: { listing: Listing; rev
   const base = "/listings/" + encodeURIComponent(listing.id);
   const { issue } = planUnpublishedOffer(listing);
   const photos = listing.images.filter(image => image.source.kind === "vercel-blob").length;
+  const manual: ManualEntry[] = [];
+  for (const site of manualSiteSchema.options) {
+    const selected = listing.selectedPlatforms.includes(site);
+    const markedAt = listing.marketplaceListings.find(row => row.marketplace === site && isManualNote(row))?.publishedAt;
+    if (!selected && !markedAt) continue;
+    const { label, limit } = photoTargets.find(target => target.key === site)!;
+    manual.push({ site, label, selected, markedAt, photos: Math.min(limit, photos),
+      missing: marketplaceMappers[site].validate(listing).errors.length });
+  }
   const reviewReverb = isClosedListing(listing.status) || reverb?.attempted || listing.marketplaceListings.some(row => row.marketplace === "reverb" &&
     (row.externalListingId || row.providerState || row.providerEnvironment));
   return <section aria-labelledby="marketplace-progress" className="panel">
     <h2 id="marketplace-progress">Marketplace progress</h2>
-    <p>Saved information only. Opening this page does not contact either marketplace.</p>
+    <p>Saved information only. Opening this page does not contact any marketplace.</p>
     <div className="marketplace-progress-grid">
       <section aria-labelledby="ebay-progress">
         <h3 id="ebay-progress">eBay · US unpublished offer</h3>
@@ -79,5 +91,7 @@ export function MarketplaceProgress({ listing, reverb }: { listing: Listing; rev
         <Link prefetch={false} className="secondary-button" href={base + "/reverb"}>{reviewReverb ? "Review Reverb status" : "Prepare Reverb Draft"}</Link>
       </section>
     </div>
+    {manual.length > 0 && <ManualPosts id={listing.id} version={listing.updatedAt}
+      closed={isClosedListing(listing.status)} entries={manual} />}
   </section>;
 }

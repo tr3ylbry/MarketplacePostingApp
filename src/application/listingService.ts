@@ -1,3 +1,4 @@
+import { manualPostPrefix, manualSiteSchema } from "../domain/marketplaceListing";
 import { z } from "zod";
 import { createListing, listingInputSchema, listingSchema, listingStatusSchema, updateListing } from "../domain/listing";
 import { imagesFromNames } from "../domain/listingImage";
@@ -39,6 +40,10 @@ export function createListingService(repository: ListingRepository, storage?: Im
       updated.images = current.images;
       return repository.update(ownerId, listingSchema.parse(updated), expectedUpdatedAt);
     },
+    async setManualPost(ownerId: OwnerId, id: string, site: unknown, posted: unknown, version: string) {
+      await repository.setManualPost(ownerIdSchema.parse(ownerId), idSchema.parse(id), manualSiteSchema.parse(site),
+        z.boolean().parse(posted), z.iso.datetime().parse(version));
+    },
     async changeStatus(ownerId: OwnerId, id: string, status: unknown, expectedUpdatedAt: string) {
       await repository.changeStatus(ownerIdSchema.parse(ownerId), idSchema.parse(id),
         listingStatusSchema.parse(status), z.iso.datetime().parse(expectedUpdatedAt));
@@ -51,6 +56,9 @@ export function createListingService(repository: ListingRepository, storage?: Im
       ownerIdSchema.parse(ownerId);
       // Explicit import is the only mutation accepting preserved IDs/history.
       const listings = z.array(listingSchema).max(100).parse(input);
+      if (listings.some(listing => listing.marketplaceListings.some(row => row.id.startsWith(manualPostPrefix)))) {
+        throw new z.ZodError([{ code: "custom", path: ["marketplaceListings"], message: "Reserved local note identifier." }]);
+      }
       if (listings.some(listing => listing.images.some(image => image.source.kind !== "filename"))) {
         throw new z.ZodError([{ code: "custom", path: ["images"], message: "Local import accepts filename metadata only." }]);
       }

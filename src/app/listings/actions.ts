@@ -33,6 +33,9 @@ export async function createListingAction(input: unknown) {
 export async function updateListingAction(id: string, input: unknown, expectedUpdatedAt: string) {
   return perform(ownerId => listingService().updateListing(ownerId, id, input, expectedUpdatedAt), id);
 }
+export async function setManualPostAction(id: string, site: string, posted: boolean, version: string) {
+  return perform(ownerId => listingService().setManualPost(ownerId, id, site, posted, version));
+}
 export async function changeListingStatusAction(id: string, status: string, version: string) {
   return perform(ownerId => listingService().changeStatus(ownerId, id, status, version));
 }

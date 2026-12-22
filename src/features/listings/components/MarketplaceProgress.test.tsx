@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import { render, screen } from "@testing-library/react";
 import { listingFixture } from "../../../test/fixtures";
 import { createMarketplaceListing } from "../../../domain/marketplaceListing";
@@ -58,4 +59,24 @@ it("keeps the manual eBay handoff tied to saved files and selections", () => {
   expect(screen.getByRole("link", { name: "photo bundle" })).toHaveAttribute("href", "#listing-photos");
   rerender(<MarketplaceProgress listing={{ ...listing, selectedPlatforms: ["reverb"] }} reverb={connected} />);
   expect(screen.queryByRole("link", { name: "photo bundle" })).toBeNull();
+});
+
+const { saveNote } = vi.hoisted(() => ({ saveNote: vi.fn() }));
+vi.mock("../../../app/listings/actions", () => ({ setManualPostAction: saveNote }));
+
+it("shows deselected post reminders, keeps closed items clear-only and reports version conflicts", async () => {
+  const user = userEvent.setup();
+  const listing = listingFixture({ selectedPlatforms: ["offerup", "facebook-marketplace"] });
+  listing.status = "sold";
+  listing.marketplaceListings = [{ id: "local-note-v1:synthetic", listingId: listing.id,
+    marketplace: "craigslist", status: "published", publishedAt: listing.updatedAt }];
+  saveNote.mockResolvedValueOnce({ ok: false, error: "Reload and review it." });
+  render(<MarketplaceProgress listing={listing} reverb={connected} />);
+  expect(screen.getByText(/No longer selected/)).toBeVisible();
+  expect(screen.getByText(/remove any open ads/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Mark as posted/ })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Clear note · Craigslist" }));
+  expect(saveNote).toHaveBeenCalledWith(listing.id, "craigslist", false, listing.updatedAt);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Reload and review");
+  expect(screen.getByText(/Marked posted/)).toBeVisible();
 });

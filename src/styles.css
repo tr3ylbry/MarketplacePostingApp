@@ -960,7 +960,7 @@ button:active:not(:disabled),
 
 .dashboard-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(270px, 100%), 1fr));
   gap: 14px;
 }
 
@@ -973,7 +973,14 @@ button:active:not(:disabled),
 .listing-card-header > h3 { min-width: 0; }
 .listing-card-header > .status-pill { flex-shrink: 0; }
 
+.listing-card h3 a { color: #153f63; text-underline-offset: 3px; }
+.listing-card p { margin: 6px 0; }
+.listing-card .listing-price { font-size: 1.2rem; font-weight: 650; }
+.listing-card-actions { margin-top: auto; padding-top: 12px; flex-wrap: wrap; }
 .listing-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
   text-align: left;
   border: 1px solid transparent;
   border-radius: 20px;
@@ -1049,3 +1056,18 @@ button:active:not(:disabled),
 .listing-changes .checkbox-row span { white-space: pre-wrap; }
 .bundle-parts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .bundle-parts p { flex-basis: 100%; margin: 0; }
+
+.preview-picker, .manual-posts li {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.preview-picker button { white-space: normal; max-width: 100%; }
+.preview-picker [aria-pressed="true"] { color: #fff; background: #263e53; }
+.manual-posts { margin-top: 24px; }
+.manual-posts h3 { margin: 0; }
+.manual-posts ul { padding: 0; list-style: none; }
+.manual-posts li { padding: 14px 0; justify-content: space-between; border-top: 1px solid #d5dde5; }
+.manual-posts li > div { min-width: 0; }
+.manual-posts li > div > div, .inventory-destinations { color: #485d71; font-size: .94rem; }

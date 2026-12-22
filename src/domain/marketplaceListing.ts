@@ -34,3 +34,15 @@ export function createMarketplaceListing(
     id: crypto.randomUUID(), listingId, marketplace, status: "draft",
   });
 }
+
+// Only manual destinations can carry a user-entered posting note. A note
+// never identifies a remote resource or attests to its current status.
+export const manualSiteSchema = marketplaceSchema.extract(["craigslist", "offerup", "facebook-marketplace"]);
+export type ManualSite = z.infer<typeof manualSiteSchema>;
+export const manualPostPrefix = "local-note-v1:";
+export function isManualNote(row: MarketplaceListing) {
+  return manualSiteSchema.safeParse(row.marketplace).success && row.id.startsWith(manualPostPrefix)
+    && row.status === "published" && !!row.publishedAt && row.externalListingId === undefined && row.externalUrl === undefined
+    && row.providerShopId === undefined && row.providerEnvironment === undefined && row.providerState === undefined && row.providerCheckedAt === undefined
+    && row.priceOverride === undefined && row.lastSyncedAt === undefined;
+}

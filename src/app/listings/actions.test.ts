@@ -1,25 +1,27 @@
-import { createListingAction, updateListingAction, deleteListingAction, importListingsAction } from "./actions";
+import { setManualPostAction, createListingAction, updateListingAction, deleteListingAction, importListingsAction } from "./actions";
 import { ListingConflictError } from "../../application/listingRepository";
 import { listingFixture } from "../../test/fixtures";
 
-const { requireUser, create, update, remove, get, importBatch } = vi.hoisted(() => ({ requireUser: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn(), get: vi.fn(), importBatch: vi.fn() }));
+const { requireUser, note, create, update, remove, get, importBatch } = vi.hoisted(() => ({ requireUser: vi.fn(), note: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn(), get: vi.fn(), importBatch: vi.fn() }));
 vi.mock("../../auth/session", () => ({ requireUser }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
-vi.mock("../../application/server", () => ({ listingService: () => ({ createListing: create, updateListing: update, deleteListing: remove, getListing: get, importListings: importBatch }) }));
+vi.mock("../../application/server", () => ({ listingService: () => ({ setManualPost: note, createListing: create, updateListing: update, deleteListing: remove, getListing: get, importListings: importBatch }) }));
 beforeEach(() => { vi.resetAllMocks(); });
 
 it("denies every unauthenticated mutation before reaching the service", async () => {
   requireUser.mockRejectedValue(new Error("redirect:/sign-in"));
   const listing = listingFixture();
-  for (const action of [() => createListingAction(listing), () => updateListingAction(listing.id, listing, listing.updatedAt), () => deleteListingAction(listing.id, listing.updatedAt), () => importListingsAction([listing])]) {
+  for (const action of [() => setManualPostAction(listing.id, "offerup", true, listing.updatedAt), () => createListingAction(listing), () => updateListingAction(listing.id, listing, listing.updatedAt), () => deleteListingAction(listing.id, listing.updatedAt), () => importListingsAction([listing])]) {
     await expect(action()).rejects.toThrow("redirect:/sign-in");
   }
-  for (const fn of [create, update, remove, get, importBatch]) expect(fn).not.toHaveBeenCalled();
+  for (const fn of [note, create, update, remove, get, importBatch]) expect(fn).not.toHaveBeenCalled();
 });
 
 it("uses only server-derived user identity for every mutation and returns generic failures", async () => {
   requireUser.mockResolvedValue({ id: "session-user", name: "User" });
   const listing = { ...listingFixture(), ownerId: "attacker-supplied" };
+  await setManualPostAction(listing.id, "offerup", true, listing.updatedAt);
+  expect(note).toHaveBeenCalledWith("session-user", listing.id, "offerup", true, listing.updatedAt);
   await createListingAction(listing);
   await updateListingAction(listing.id, listing, listing.updatedAt);
   await deleteListingAction(listing.id, listing.updatedAt);
