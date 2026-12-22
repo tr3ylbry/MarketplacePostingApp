@@ -1,0 +1,38 @@
+* { box-sizing: border-box; }
+body { margin: 0; color: #122b32; background: #f4f6f3; font: 1rem/1.5 system-ui, sans-serif; }
+header, main { width: min(1024px, 92%); margin: auto; }
+header, .product, .row { display: flex; align-items: center; gap: 1rem; }
+header { padding: 1rem 0; justify-content: space-between; border-bottom: 1px solid #d5dfdc; }
+.label, dt, label { font-weight: 700; color: #346156; font-size: .82rem; }
+.label { margin: 1.75rem 0 .75rem; letter-spacing: .08em; text-transform: uppercase; }
+h1, h2, p, dd, dl { margin: 0; }
+h1 { font-size: clamp(1.55rem, 4vw, 2.25rem); letter-spacing: -.04em; line-height: 1.15; }
+h2 { font-size: 1.27rem; margin-bottom: .9rem; }
+section { background: white; border: 1px solid #d5dfdc; padding: clamp(1rem,3vw,1.65rem); border-radius: 16px; min-width: 0; }
+.product { background: #123a40; color: white; padding-block: .8rem; }
+.product p { margin-top: .4rem; color: #d7f3ed; }
+svg { flex-shrink: 0; }
+button, select { font: inherit; font-weight: 600; color: #104e46; background: white; border: 1px solid #779991; border-radius: 9px; padding: .6rem .85rem; min-height: 44px; cursor: pointer; }
+button { font-size: .93rem; flex-shrink: 0; }
+button:hover:enabled { background: #e0f7ec; }
+button:disabled { background: #eef2ef; color: #465853; border-color: transparent; cursor: default; }
+:focus-visible { outline: 3px solid #3270dc; outline-offset: 3px; }
+#sell { margin-left: auto; background: #adf0d7; border: none; }
+#sell:focus-visible { outline-color: white; }
+select { display: block; margin: .3rem 0 1.25rem; width: 100%; }
+.columns { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-top: 1rem; }
+dl { display: grid; grid-template-columns: 2fr 1fr; gap: .9rem; }
+dl div:nth-child(n+3) { grid-column: 1/-1; }
+dd { white-space: pre-line; overflow-wrap: anywhere; }
+.row { justify-content: space-between; flex-wrap: wrap; padding: 1rem 0; border-top: 1px solid #d5dfdc; }
+h2 + p { margin-bottom: 1.2rem; }
+#summary { background: #e6f4ec; padding: 1rem; border-radius: 9px; }
+footer { padding: 1rem 0 2rem; color: #425e58; font-size: .92rem; }
+@media (max-width: 800px) {
+  .columns { grid-template-columns: 1fr; }
+  .product { flex-wrap: wrap; }
+  .product div { flex: 1; }
+  #sell { width: 100%; }
+  .row { gap: .45rem; }
+  svg { width: 66px; }
+}

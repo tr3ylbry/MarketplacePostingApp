@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1",
     "dev:https": "node scripts/dev-https.mjs",
+    "preview:sample": "node --import tsx scripts/private-preview/run.ts",
+    "preview:check": "playwright test --config scripts/private-preview/playwright.config.ts",
     "build": "next build",
     "lint": "eslint . --max-warnings 0",
     "typecheck": "next typegen && tsc --noEmit",

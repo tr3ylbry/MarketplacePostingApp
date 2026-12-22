@@ -4,7 +4,7 @@ Draft an item once, preview marketplace-specific fields, and explicitly create a
 
 **No live marketplace publishing or public deployment is included.** Reverb creation is draft-only; eBay supports local-only Sandbox seller connections and read-only listing preparation, not listing writes. Other marketplace output remains manual previews. Development and production-server scripts bind to loopback by default. Public-launch hardening remains separate work.
 
-**[See the illustrated two-minute demo](docs/demo/README.md)** · [Rehearse database recovery](docs/release-operations.md)
+**[See the illustrated two-minute demo](docs/demo/README.md)** · [Try the interactive sample offline](docs/private-preview.md) · [Rehearse database recovery](docs/release-operations.md)
 
 **Start with the [system architecture guide](docs/architecture.md)** for the system map, database model, security boundaries and integration lifecycle. This README covers development and operations; the [Reverb guide](docs/reverb-drafts.md) covers provider-specific behavior. Stage 7 documents the implemented foundation without adding runtime features.
 
