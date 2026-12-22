@@ -1,5 +1,6 @@
+import { photoTargets } from "../../../platforms/photoTargets";
 import { getListingAgeLabel, listingStatusSchema, type ListingStatus } from "../../../domain/listing";
-import { MAX_INVENTORY_QUERY_LENGTH, type InventoryPage } from "../../../application/inventory";
+import { MAX_INVENTORY_QUERY_LENGTH, type DestinationFilter, type InventoryPage } from "../../../application/inventory";
 import Link from "next/link";
 import Form from "next/form";
 import { DeleteListingButton } from "./DeleteListingButton";
@@ -9,12 +10,13 @@ interface ListingDashboardProps {
   inventory?: InventoryPage;
   query: string;
   status?: ListingStatus;
+  destination?: DestinationFilter;
   error?: string;
   invalidSearch?: boolean;
   retryHref?: string;
 }
 
-export function ListingDashboard({ inventory, query, status, error, invalidSearch = false, retryHref }: ListingDashboardProps) {
+export function ListingDashboard({ inventory, query, status, destination, error, invalidSearch = false, retryHref }: ListingDashboardProps) {
   const first = inventory?.items.length ? (inventory.page - 1) * inventory.pageSize + 1 : 0;
   const last = first && inventory ? first + inventory.items.length - 1 : 0;
   return (
@@ -24,7 +26,7 @@ export function ListingDashboard({ inventory, query, status, error, invalidSearc
           <p className="panel-kicker">Dashboard</p>
           <h2 id="inventory-heading">Saved listings</h2>
         </div>
-        {inventory ? <span className="summary-pill">{inventory.matchingCount} {query || status ? "matching" : "total"}</span> : null}
+        {inventory ? <span className="summary-pill">{inventory.matchingCount} {query || status || destination ? "matching" : "total"}</span> : null}
       </div>
 
       <Form action="/listings" prefetch={false} className="inventory-search" aria-label="Search saved inventory">
@@ -39,26 +41,39 @@ export function ListingDashboard({ inventory, query, status, error, invalidSearc
             {listingStatusSchema.options.map(value => <option key={value} value={value}>{value}</option>)}
           </select>
         </label>
-        <button type="submit" className="primary-button">Search titles</button>
-        {query || status || error ? <Link className="secondary-button" href="/listings" prefetch={false}>Clear search</Link> : null}
+        <label>Marketplace filter
+          <select key={destination ?? "all"} name="destination" defaultValue={destination ?? ""}>
+            <option value="">All destinations</option>
+            <option value="manual-notes">Has manual posting notes</option>
+            <optgroup label="Selected destination">
+              {photoTargets.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+            </optgroup>
+          </select>
+        </label>
+        <button type="submit" className="primary-button">Apply filters</button>
+        {query || status || destination || error ? <Link className="secondary-button" href="/listings" prefetch={false}>Clear filters</Link> : null}
       </Form>
-      <p id="inventory-search-help">Matches text anywhere in a title, ignoring case. Up to 100 characters.</p>
+      <p id="inventory-search-help">Search any part of a title (up to 100 characters). Select a site for planned posts or find all outstanding manual notes, even after deselection.</p>
       {error ? <p role="alert" id="inventory-search-error">{error} {retryHref ? <a href={retryHref}>Try again</a> : null}</p> : null}
 
       {inventory ? <>
         {inventory.matchingCount === 0 ? (
-          <p className="empty-state">{status ? <>No {status} listings match these filters. Clear the search or choose another status.</> : query ? <>No saved listings match “{query}”. Clear the search or try another title.</>
+          <p className="empty-state">{destination ? "No listings match these filters. Try another destination or clear the search." : status ? <>No {status} listings match these filters. Clear the search or choose another status.</> : query ? <>No saved listings match “{query}”. Clear the search or try another title.</>
             : "Your saved listings will appear here with status and age."}</p>
         ) : <>
-          <p role="status">Showing {first}–{last} of {inventory.matchingCount} {query || status ? "matching listings" : "saved listings"}.</p>
+          <p role="status">Showing {first}–{last} of {inventory.matchingCount} {query || status || destination ? "matching listings" : "saved listings"}.</p>
           <div className="dashboard-list">
             {inventory.items.map(listing => <article className="listing-card" key={listing.id}>
               <div className="listing-card-header">
                 <h3><Link prefetch={false} href={`/listings/${encodeURIComponent(listing.id)}`}>{listing.title}</Link></h3>
                 <span className={`status-pill status-${listing.status}`}>{listing.status}</span>
               </div>
-              <p>${listing.askingPrice.amount.toFixed(2)}</p>
+              <p className="listing-price">${listing.askingPrice.amount.toFixed(2)}</p>
               <p>{listing.categoryLabel} · {listing.condition || "No Condition"}</p>
+              <p className="inventory-destinations">Selected · {photoTargets.filter(target =>
+                listing.selectedPlatforms.some(site => site === target.key)).map(target => target.label).join(", ") || "None"}</p>
+              {destination === "manual-notes" &&
+                <Link prefetch={false} href={`/listings/${encodeURIComponent(listing.id)}#manual-heading`}>Review posting notes</Link>}
               <p>{getListingAgeLabel(listing.createdAt)}</p>
               <div className="listing-card-actions">
                 <Link className="secondary-button" prefetch={false} href={`/listings/${encodeURIComponent(listing.id)}/edit`}>Edit</Link>
@@ -67,10 +82,10 @@ export function ListingDashboard({ inventory, query, status, error, invalidSearc
             </article>)}
           </div>
           <nav className="inventory-pagination" aria-label="Inventory pages">
-            {inventory.page > 1 ? <Link className="secondary-button" prefetch={false} href={inventoryHref(query, inventory.page - 1, status)} aria-label="Previous inventory page">Previous</Link>
+            {inventory.page > 1 ? <Link className="secondary-button" prefetch={false} href={inventoryHref(query, inventory.page - 1, status, destination)} aria-label="Previous inventory page">Previous</Link>
               : <span className="secondary-button" aria-disabled="true">Previous</span>}
             <span aria-current="page">Page {inventory.page} of {inventory.totalPages}</span>
-            {inventory.page < inventory.totalPages ? <Link className="secondary-button" prefetch={false} href={inventoryHref(query, inventory.page + 1, status)} aria-label="Next inventory page">Next</Link>
+            {inventory.page < inventory.totalPages ? <Link className="secondary-button" prefetch={false} href={inventoryHref(query, inventory.page + 1, status, destination)} aria-label="Next inventory page">Next</Link>
               : <span className="secondary-button" aria-disabled="true">Next</span>}
           </nav>
         </>}

@@ -44,3 +44,14 @@ it("excludes legacy filenames from available preview photos just like the ZIP", 
   expect(screen.getByText("1. saved.png")).toBeVisible();
   expect(screen.queryByText(/missing.png/)).toBeNull();
 });
+
+it("jumps directly to a manual preview with its own missing fields and shared-site labels", async () => {
+  const user = userEvent.setup();
+  render(<PlatformPreview listing={listingFixture({ selectedPlatforms: ["ebay", "facebook-marketplace", "craigslist"] })} />);
+  await user.click(screen.getByRole("button", { name: "Craigslist" }));
+  expect(screen.getByText(/Zip code is required/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Facebook Marketplace" }));
+  expect(screen.getByRole("button", { name: "Facebook Marketplace" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByText(/Zip code is required/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "OfferUp" })).toBeNull();
+});

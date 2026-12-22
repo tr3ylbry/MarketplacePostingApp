@@ -34,6 +34,10 @@ The server configuration refuses a nonlocal/non-`_test` database and Vercel use,
 
 Generated screenshots are in the workflow's ignored `test-results/` directory: `mobile-preview.png` and `desktop-preparation.png`. They contain synthetic content only. These are reproducible test artifacts, not a new demo subsystem or screenshots of a real account.
 
+## Track a manual post
+
+[Follow the illustrated walkthrough](demo/README.md) for a five-destination listing. The synthetic browser scenario covers the inventory filter, a separate note for one manual site, switching previews and a mobile reminder after a local sale.
+
 ## One listing across two marketplaces
 
 With the isolated prerequisites above, run the following command.
@@ -50,8 +54,8 @@ For interrupted creation, the [separate offer simulation](ebay-preparation.md#ex
 
 The workflow removes only its synthetic local listing, user/connection and known fake photo/cleanup records in `finally`/test teardown; provider processes and in-memory objects stop when Playwright finishes. A force-killed test can leave test-database rows—never use a blanket deletion against development data to clean these up. Existing encrypted development connections, private originals, `.env.local` and the workspace file are untouched.
 
-The broader suite also covers photo-review expiry without provider calls, clipboard denial, stale server responses, owner isolation, retention/retries and disconnected/partially configured readiness. This pass checks real Chromium focus and layouts with fake providers. It does **not** establish full WCAG conformance, manual VoiceOver/NVDA announcements, every mobile browser, real provider compatibility or sanitizer acceptance. The privacy specification's generated metadata/orientation cases are future acceptance requirements, not completed sanitizer tests.
+The broader suite also covers photo-review expiry without provider calls, clipboard denial, stale server responses, owner isolation, retention/retries and disconnected/partially configured readiness. This pass checks real Chromium focus and layouts with fake providers. It does **not** establish full WCAG conformance, manual VoiceOver/NVDA announcements, every mobile browser, real provider compatibility or sanitizer acceptance. The [server-only derivative tests](photo-derivatives.md) cover metadata and orientation separately. Manual ZIP downloads still preserve the originals.
 
-Photo bundles now have [explicit source/archive budgets, source reuse and cancellation](photo-bundles.md). The earlier investigation's 400 MiB source/950 MiB repeated-payload maximum was calculated, not executed; oversized work is now rejected before bundle image reads. Streaming large bundles remains deferred. This walkthrough does not establish large-bundle reliability on every mobile device.
+Photo bundles now have [explicit source/archive budgets, source reuse and cancellation](photo-bundles.md). The earlier investigation's 400 MiB source/950 MiB repeated-payload maximum was calculated, not executed; oversized sets now have [numbered parts](photo-bundles.md) planned before bundle reads. Streaming large bundles remains deferred. This walkthrough does not establish large-bundle reliability on every mobile device.
 
-EPS transfer remains unimplemented and blocked pending authoritative Sandbox contract clarification, owner-reviewed privacy decisions and a separately reviewed/authorized transfer lifecycle. Stage 9B remains In Progress.
+Automatic eBay photo transfer is deferred. An isolated diagnostic cannot enable ordinary uploads or establish a usable association. Stage 9B remains In Progress.

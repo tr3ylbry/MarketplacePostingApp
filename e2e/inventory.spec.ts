@@ -67,8 +67,10 @@ test("inventory title search, URL pagination/history, owner isolation and final-
   await search.focus(); await page.keyboard.press("Tab");
   await expect(page.getByRole("combobox", { name: "Local status" })).toBeFocused();
   await page.keyboard.press("Tab");
-  await expect(page.getByRole("button", { name: "Search titles" })).toBeFocused();
-  await page.keyboard.press("Tab"); await expect(page.getByRole("link", { name: "Clear search" })).toBeFocused();
+  await expect(page.getByRole("combobox", { name: "Marketplace filter" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Apply filters" })).toBeFocused();
+  await page.keyboard.press("Tab"); await expect(page.getByRole("link", { name: "Clear filters" })).toBeFocused();
   await page.getByRole("link", { name: "Next inventory page" }).click();
   await expect(page).toHaveURL("http://127.0.0.1:3100/listings?q=Needle&page=2");
   await expect(dashboard.locator(".listing-card")).toHaveCount(1);
@@ -78,13 +80,13 @@ test("inventory title search, URL pagination/history, owner isolation and final-
   await page.goBack(); await expect(page).toHaveURL("http://127.0.0.1:3100/listings?q=Needle");
   await expect(dashboard.locator(".listing-card")).toHaveCount(25);
   await page.goForward(); await expect(page).toHaveURL("http://127.0.0.1:3100/listings?q=Needle&page=2");
-  await search.fill("Other"); await page.getByRole("button", { name: "Search titles" }).click();
+  await search.fill("Other"); await page.getByRole("button", { name: "Apply filters" }).click();
   await expect(page).toHaveURL("http://127.0.0.1:3100/listings?q=Other");
   await expect(dashboard.getByText("30 matching", { exact: true })).toBeVisible();
   await page.goBack(); await expect(search).toHaveValue("Needle");
   await expect(page).toHaveURL("http://127.0.0.1:3100/listings?q=Needle&page=2");
   await page.goForward(); await expect(search).toHaveValue("Other");
-  await page.getByRole("link", { name: "Clear search" }).click();
+  await page.getByRole("link", { name: "Clear filters" }).click();
   await expect(page).toHaveURL("http://127.0.0.1:3100/listings");
   await expect(dashboard.getByText("59 total", { exact: true })).toBeVisible();
   await search.fill(literal); await search.press("Enter");
@@ -137,7 +139,7 @@ test("inventory title search, URL pagination/history, owner isolation and final-
   await page.goto("/listings");
   await search.fill("Needle");
   await dashboard.getByRole("combobox", { name: "Local status" }).selectOption("sold");
-  await dashboard.getByRole("button", { name: "Search titles" }).click();
+  await dashboard.getByRole("button", { name: "Apply filters" }).click();
   await expect(page).toHaveURL("http://127.0.0.1:3100/listings?q=Needle&status=sold");
   await expect(dashboard.locator(".listing-card")).toHaveCount(1);
   await expect(dashboard.getByRole("link", { name: "Needle guitar 00", exact: true })).toBeVisible();
@@ -153,4 +155,65 @@ test("inventory title search, URL pagination/history, owner isolation and final-
   } finally { await foreignContext.close(); }
   expect(imageReads).toBe(0);
   expect(await providerStats()).toEqual(before);
+});
+
+test("manual posting notes and destination filters stay local across sale and reload", async ({ page, context, request }, testInfo) => {
+  const helpers = (await auth.$context).test;
+  const owner = (await helpers.saveUser(helpers.createUser({ name: "Demo seller" }))).id;
+  owners.push(owner);
+  await context.addCookies(await helpers.getCookies({ userId: owner }));
+  await context.route("**/*", route => new URL(route.request().url()).origin === "http://127.0.0.1:3100" ? route.continue() : route.abort());
+  const listings = ["Midnight chorus pedal", "Maple studio guitar", "Studio delay pedal"].map((title, i) =>
+    listingFixture({ title, description: "Tested at home. Includes the original box and a short patch cable.",
+      attributes: { brand: "Tempo", model: "Studio" }, askingPrice: { amount: [85, 425, 120][i], currency: "USD" },
+      marketplaceDetails: { offerupCategory: "Musical Instruments" },
+      selectedPlatforms: i === 0 ? ["ebay", "reverb", "craigslist", "offerup", "facebook-marketplace"] : ["ebay", "offerup"] }));
+  await db.insert(schema.listings).values(listings.map(listing => ({ ...listingToRows(listing).row, ownerId: owner })));
+  const counts = async () => Promise.all(["EBAY", "REVERB"].map(async name => {
+    const r = await request.get("http://127.0.0.1:" + (name === "EBAY" ? 4313 : 4312) + "/stats",
+      { headers: { "x-test-secret": process.env["TEST_" + name + "_SECRET"]! } });
+    expect(r.ok()).toBeTruthy();
+    return r.json();
+  }));
+  const before = await counts();
+  await page.goto("/listings");
+  const inventory = page.getByRole("region", { name: "Saved listings" });
+  await inventory.getByLabel("Marketplace filter").selectOption("offerup");
+  await inventory.getByRole("button", { name: "Apply filters" }).click();
+  await expect(page).toHaveURL(/listings\?destination=offerup$/);
+  await expect(inventory.getByText("3 matching", { exact: true })).toBeVisible();
+  await inventory.screenshot({ path: testInfo.outputPath("demo-inventory.png") });
+  await inventory.getByRole("link", { name: listings[0].title }).click();
+  const notes = page.getByRole("region", { name: "Manual posts" });
+  await notes.getByRole("button", { name: "Mark as posted · OfferUp" }).click();
+  await expect(notes.getByText(/Marked posted/)).toHaveCount(1);
+  await page.reload();
+  await expect(notes.getByRole("button", { name: "Clear note · OfferUp" })).toBeEnabled();
+  await expect(notes.getByRole("button", { name: "Mark as posted · Facebook Marketplace" })).toBeEnabled();
+  const progress = page.getByRole("region", { name: "Marketplace progress" });
+  await progress.screenshot({ path: testInfo.outputPath("demo-progress.png") });
+  await page.setViewportSize({ width: 320, height: 800 });
+  await notes.getByRole("link", { name: /Review copy/ }).click();
+  await page.getByRole("button", { name: "Craigslist", exact: true }).click();
+  await expect(page.getByText(/Zip code is required/)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  const status = page.getByRole("region", { name: "Local inventory status" });
+  await status.getByLabel("Local status").selectOption("sold");
+  await status.getByRole("button", { name: "Save local status" }).click();
+  await expect(notes.getByText(/remove any open ads/)).toBeVisible();
+  await expect(notes.getByRole("button", { name: /Mark as posted/ })).toHaveCount(0);
+  await notes.screenshot({ path: testInfo.outputPath("demo-sold.png") });
+  await page.goto("/listings");
+  await inventory.getByLabel("Local status").selectOption("sold");
+  await inventory.getByLabel("Marketplace filter").selectOption("manual-notes");
+  await inventory.getByRole("button", { name: "Apply filters" }).click();
+  await expect(page).toHaveURL(/listings\?status=sold&destination=manual-notes$/);
+  await inventory.getByRole("link", { name: "Review posting notes" }).click();
+  await notes.getByRole("button", { name: "Clear note · OfferUp" }).click();
+  await expect(notes.getByText("No posting note")).toHaveCount(3);
+  await page.reload();
+  await expect(notes.getByText("No posting note")).toHaveCount(3);
+  await page.goto("/listings?status=sold&destination=manual-notes");
+  await expect(inventory.getByText("0 matching", { exact: true })).toBeVisible();
+  expect(await counts()).toEqual(before);
 });

@@ -39,15 +39,19 @@ export function listingFromRows(
     acquisitionCost: money(row.acquisitionCostAmount), shippingRate: money(row.shippingRateAmount),
     createdAt: date(row.createdAt), updatedAt: date(row.updatedAt),
     images: [...images].sort((a, b) => a.order - b.order).map(imageFromRow),
-    marketplaceListings: publications.map(publication => ({
-      ...publication, externalListingId: publication.externalListingId ?? undefined,
-      externalUrl: publication.externalUrl ?? undefined,
-      providerEnvironment: publication.providerEnvironment ?? undefined, providerShopId: publication.providerShopId ?? undefined,
-      providerState: publication.providerState ?? undefined,
-      providerCheckedAt: publication.providerCheckedAt ? date(publication.providerCheckedAt) : undefined,
-      priceOverride: money(publication.priceOverrideAmount, publication.priceOverrideCurrency ?? "USD"),
-      publishedAt: publication.publishedAt ? date(publication.publishedAt) : undefined,
-      lastSyncedAt: publication.lastSyncedAt ? date(publication.lastSyncedAt) : undefined,
-    })),
+    marketplaceListings: publications.map(publicationFromRow),
   });
+}
+
+export function publicationFromRow(publication: typeof marketplaceListings.$inferSelect) {
+  return {
+    ...publication, externalListingId: publication.externalListingId ?? undefined,
+    externalUrl: publication.externalUrl ?? undefined,
+    providerEnvironment: publication.providerEnvironment ?? undefined, providerShopId: publication.providerShopId ?? undefined,
+    providerState: publication.providerState ?? undefined,
+    providerCheckedAt: publication.providerCheckedAt ? date(publication.providerCheckedAt) : undefined,
+    priceOverride: money(publication.priceOverrideAmount, publication.priceOverrideCurrency ?? "USD"),
+    publishedAt: publication.publishedAt ? date(publication.publishedAt) : undefined,
+    lastSyncedAt: publication.lastSyncedAt ? date(publication.lastSyncedAt) : undefined,
+  };
 }

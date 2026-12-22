@@ -82,7 +82,7 @@ it("applies identical owner/search predicates to count and page with no child hy
   statements.length = 0;
   const result = await repository.listInventory(owner, { query: "matching", page: 1 });
   expect(result.matchingCount).toBe(1); expect(result.items.map(item => item.id)).toEqual([listing.id]);
-  expect(Object.keys(result.items[0]).sort()).toEqual(["id", "title", "askingPrice", "status", "condition", "createdAt", "updatedAt", "categoryLabel"].sort());
+  expect(Object.keys(result.items[0]).sort()).toEqual(["id", "title", "askingPrice", "status", "condition", "createdAt", "updatedAt", "selectedPlatforms", "categoryLabel"].sort());
   const selects = statements.filter(statement => statement.query.startsWith("select"));
   expect(selects).toHaveLength(2);
   for (const statement of selects) {
@@ -166,4 +166,71 @@ it("changes only local status under the expected version and paginates the owner
   await repository.changeStatus(owner, saved.id, "draft", saved.updatedAt);
   expect(await repository.listInventory(owner, { status: "sold", query: "guitar", page: 2 }))
     .toMatchObject({ page: 1, totalPages: 1, matchingCount: 25 });
+});
+
+it("filters selected destinations before counting and paging, isolated by owner", async () => {
+  await seed(owner, Array.from({ length: 27 }, (_, i) => "Owned guitar " + i));
+  await seed(other, ["Private guitar"]);
+  await repository.create(owner, listingFixture({ selectedPlatforms: ["offerup"] }));
+  const result = await repository.listInventory(owner, { query: "guitar", status: "draft", page: 2, destination: "reverb" });
+  expect(result.matchingCount).toBe(27);
+  expect(result.items).toHaveLength(2);
+  expect(result.items[0].selectedPlatforms).toEqual(["ebay", "reverb"]);
+  expect((await repository.listInventory(owner, { query: "", page: 1, destination: "offerup" })).matchingCount).toBe(1);
+});
+
+it("serializes competing notes, preserves unrelated history and permits clearing after deselection and sale", async () => {
+  const listing = listingFixture({ selectedPlatforms: ["offerup", "craigslist"] });
+  listing.marketplaceListings = [
+    { id: crypto.randomUUID(), listingId: listing.id, marketplace: "offerup", status: "published", externalListingId: "existing" },
+    { id: crypto.randomUUID(), listingId: listing.id, marketplace: "reverb", status: "draft", providerShopId: "shop" },
+  ];
+  await repository.create(owner, listing);
+  const get = async () => (await repository.getById(owner, listing.id))!;
+  const mark = (version: string) => repository.setManualPost(owner, listing.id, "offerup", true, version);
+  await expect(repository.setManualPost(other, listing.id, "offerup", true, listing.updatedAt)).rejects.toThrow();
+  await expect(repository.setManualPost(owner, listing.id, "facebook-marketplace", true, listing.updatedAt)).rejects.toThrow();
+  const results = await Promise.allSettled([mark(listing.updatedAt), mark(listing.updatedAt)]);
+  expect(results.map(result => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+  const saved = await get();
+  expect(saved.marketplaceListings).toHaveLength(3);
+  expect(saved.marketplaceListings).toContainEqual(expect.objectContaining({ marketplace: "offerup", publishedAt: saved.updatedAt }));
+  await expect(mark(saved.updatedAt)).rejects.toThrow();
+  expect((await get()).updatedAt).toBe(saved.updatedAt);
+  const edited = { ...saved, selectedPlatforms: ["craigslist" as const], updatedAt: new Date(Date.parse(saved.updatedAt) + 1).toISOString() };
+  await repository.update(owner, edited, saved.updatedAt);
+  await repository.changeStatus(owner, listing.id, "sold", edited.updatedAt);
+  const sold = await get();
+  await expect(repository.setManualPost(owner, listing.id, "craigslist", true, sold.updatedAt)).rejects.toThrow();
+  await expect(repository.setManualPost(owner, listing.id, "offerup", false, edited.updatedAt)).rejects.toThrow();
+  await repository.setManualPost(owner, listing.id, "offerup", false, sold.updatedAt);
+  const cleared = await get();
+  expect(cleared.status).toBe("sold");
+  expect(cleared.marketplaceListings).toHaveLength(2);
+  expect(cleared.marketplaceListings).toEqual(expect.arrayContaining(listing.marketplaceListings));
+  await expect(repository.setManualPost(owner, listing.id, "offerup", false, cleared.updatedAt)).rejects.toThrow();
+});
+
+it("finds outstanding notes after sale and deselection without counting sites, imports or another owner's notes", async () => {
+  const listing = listingFixture({ selectedPlatforms: ["offerup", "craigslist"] });
+  await repository.create(owner, listing);
+  const current = async () => (await repository.getById(owner, listing.id))!;
+  await repository.setManualPost(owner, listing.id, "offerup", true, listing.updatedAt);
+  await repository.setManualPost(owner, listing.id, "craigslist", true, (await current()).updatedAt);
+  const value = await current();
+  await repository.update(owner, { ...value, selectedPlatforms: [], status: "sold",
+    updatedAt: new Date(Date.parse(value.updatedAt) + 1).toISOString() }, value.updatedAt);
+  const imported = listingFixture();
+  imported.marketplaceListings.push({ id: crypto.randomUUID(), listingId: imported.id, marketplace: "offerup",
+    status: "published", publishedAt: imported.updatedAt });
+  await repository.create(owner, imported);
+  const filter = { query: "", page: 1, destination: "manual-notes" as const };
+  expect((await repository.listInventory(owner, filter)).matchingCount).toBe(1);
+  expect((await repository.listInventory(other, filter)).matchingCount).toBe(0);
+  expect((await repository.listInventory(owner, { ...filter, status: "draft" })).matchingCount).toBe(0);
+  expect((await repository.listInventory(owner, { ...filter, status: "sold" })).items[0].id).toBe(listing.id);
+  await repository.setManualPost(owner, listing.id, "offerup", false, (await current()).updatedAt);
+  expect((await repository.listInventory(owner, filter)).matchingCount).toBe(1);
+  await repository.setManualPost(owner, listing.id, "craigslist", false, (await current()).updatedAt);
+  expect((await repository.listInventory(owner, filter)).matchingCount).toBe(0);
 });

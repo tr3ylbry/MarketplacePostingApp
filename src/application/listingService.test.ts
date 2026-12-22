@@ -7,7 +7,7 @@ function setup() {
   const repository: ListingRepository = {
     list: vi.fn().mockResolvedValue([]), listInventory: vi.fn(), getById: vi.fn().mockResolvedValue(null),
     create: vi.fn(async (_ownerId, value) => value), update: vi.fn(async (_ownerId, value) => value),
-    changeStatus: vi.fn(), delete: vi.fn().mockResolvedValue(undefined), importListings: vi.fn().mockResolvedValue({ imported: 1, skipped: 0 }),
+    setManualPost: vi.fn(), changeStatus: vi.fn(), delete: vi.fn().mockResolvedValue(undefined), importListings: vi.fn().mockResolvedValue({ imported: 1, skipped: 0 }),
   };
   return { repository, service: createListingService(repository) };
 }
@@ -77,4 +77,25 @@ it("restricts local status updates to a validated version and known status", asy
   await service.changeStatus(ownerId, current.id, "sold", current.updatedAt);
   expect(repository.changeStatus).toHaveBeenCalledWith(ownerId, current.id, "sold", current.updatedAt);
   expect(repository.update).not.toHaveBeenCalled();
+});
+
+it("accepts only manual destinations, boolean choices and a checked version for posting notes", async () => {
+  const { service, repository } = setup();
+  const { id, updatedAt } = listingFixture();
+  for (const site of ["ebay", "reverb", ["offerup"], null, "unknown"]) {
+    await expect(service.setManualPost(ownerId, id, site, true, updatedAt)).rejects.toThrow();
+  }
+  await expect(service.setManualPost(ownerId, id, "offerup", "false", updatedAt)).rejects.toThrow();
+  await expect(service.setManualPost(ownerId, id, "offerup", true, "")).rejects.toThrow();
+  expect(repository.setManualPost).not.toHaveBeenCalled();
+  await service.setManualPost(ownerId, id, "offerup", true, updatedAt);
+  expect(repository.setManualPost).toHaveBeenCalledWith(ownerId, id, "offerup", true, updatedAt);
+});
+
+it("does not accept local note IDs as imported publication history", async () => {
+  const { service, repository } = setup();
+  const listing = listingFixture();
+  listing.marketplaceListings = [{ id: "local-note-v1:imported", listingId: listing.id, marketplace: "offerup", status: "published" }];
+  await expect(service.importListings(ownerId, [listing])).rejects.toThrow();
+  expect(repository.importListings).not.toHaveBeenCalled();
 });
