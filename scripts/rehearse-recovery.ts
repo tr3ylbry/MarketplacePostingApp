@@ -1,7 +1,8 @@
 // Synthetic recovery only. No connection string, dump path or container argument.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import sharp from "sharp";
 import { setTimeout as delay } from "node:timers/promises";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -9,6 +10,11 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Pool } from "pg";
 import * as schema from "../src/infrastructure/db/schema";
 import { DrizzleListingRepository } from "../src/infrastructure/repositories/drizzleListingRepository";
+import { DrizzleImageRepository } from "../src/infrastructure/repositories/drizzleImageRepository";
+import { DrizzleReverbRepository } from "../src/infrastructure/repositories/drizzleReverbRepository";
+import { CredentialCipher } from "../src/infrastructure/reverb/credentialCipher";
+import { PrivateImagePreparationError } from "../src/application/ebayPrivateImages";
+import { collectPrivateImage } from "../src/infrastructure/storage/readPrivateImage";
 import { listingFixture } from "../src/test/fixtures";
 import { isManualNote } from "../src/domain/marketplaceListing";
 
@@ -21,13 +27,36 @@ const guardNames = [
 const listing = listingFixture({ selectedPlatforms: ["ebay", "reverb", "offerup"] });
 const deadline = new Date(Date.now() + 86_400_000).toISOString();
 
-async function seed(pool: Pool) {
+// These three pieces never come from a user, a configured key or an object store.
+// Only the encrypted canary and photo metadata travel through the database dump.
+const key = randomBytes(32).toString("hex");
+const canary = randomBytes(24).toString("hex");
+const context = JSON.stringify(["reverb-pat-v1", "owner", "sandbox"]);
+const fingerprint = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+type PhotoArchive = { pathname: string; digest: string; png: Buffer };
+
+async function seed(pool: Pool): Promise<PhotoArchive> {
   const db = drizzle(pool, { schema });
   await migrate(db, { migrationsFolder: "drizzle" });
   await db.insert(schema.users).values(["owner", "other"].map(id => ({ id, name: "Demo", email: id + "@example.test" })));
   const repository = new DrizzleListingRepository(db);
   await repository.create("owner", listing);
   await repository.setManualPost("owner", listing.id, "offerup", true, listing.updatedAt);
+  const images = new DrizzleImageRepository(db);
+  const png = await sharp({ create: { width: 32, height: 24, channels: 3, background: "#304080" } }).png().toBuffer();
+  const upload = await images.reserve("owner", listing.id, {
+    filename: "sample.png", contentType: "image/png", size: png.length,
+  });
+  const now = new Date().toISOString();
+  await images.finalize("owner", listing.id, upload.id, {
+    kind: "vercel-blob", pathname: upload.pathname, originalFilename: upload.filename, contentType: "image/png",
+    size: png.length, uploadedAt: now,
+  });
+  await images.retainForProvider("owner", listing.id, upload.id, deadline);
+  await new DrizzleReverbRepository(db).connect({
+    ownerId: "owner", environment: "sandbox", version: "test", shopId: "example", shopName: "Demo",
+    connectedAt: now, updatedAt: now, needsReconnect: false, ...new CredentialCipher(key).encrypt(canary, context),
+  });
   const saved = await repository.getById("owner", listing.id);
   assert(saved);
   const option = { id: "example", name: "Demo" };
@@ -37,9 +66,12 @@ async function seed(pool: Pool) {
     postAttempted: true, expiresAt: deadline,
   });
   await db.insert(schema.imageCleanup).values({ pathname: "synthetic/placeholder", notBefore: deadline });
+  const archive = { pathname: upload.pathname, digest: fingerprint(png), png: Buffer.from(png) };
+  png.fill(0);
+  return archive;
 }
 
-async function verify(pool: Pool, database: string) {
+async function verify(pool: Pool, database: string, archive: PhotoArchive) {
   const result = await pool.query("SELECT current_database() AS name, current_setting('transaction_read_only') AS ro");
   assert.deepEqual(result.rows, [{ name: database, ro: "on" }]);
   const journal = await pool.query("SELECT hash, created_at FROM drizzle.__drizzle_migrations ORDER BY id");
@@ -57,6 +89,39 @@ async function verify(pool: Pool, database: string) {
   assert.equal(saved.marketplaceListings.length, 1);
   assert(isManualNote(saved.marketplaceListings[0]));
   assert.equal(saved.marketplaceListings[0].marketplace, "offerup");
+  assert.equal(saved.images.length, 1);
+  const [photo] = saved.images;
+  const { source } = photo;
+  assert(source.kind === "vercel-blob");
+  const images = new DrizzleImageRepository(db);
+  assert.equal(await images.get("other", listing.id, photo.id), null);
+  const retained = await db.select().from(schema.listingImages);
+  assert.equal(retained.length, 1);
+  const until = retained[0].providerRetainUntil;
+  assert(until && new Date(until).toISOString() === deadline);
+  const readCopy = async (bytes: Buffer) => {
+    const recovered = await collectPrivateImage(source, {
+      pathname: archive.pathname, size: bytes.length, contentType: "image/png",
+      stream: new ReadableStream({ start(controller) { controller.enqueue(bytes); controller.close(); } }),
+    }, AbortSignal.timeout(1000));
+    try { assert.equal(fingerprint(recovered), archive.digest); }
+    finally { recovered.fill(0); }
+  };
+  await readCopy(archive.png);
+  await assert.rejects(readCopy(archive.png.subarray(1)), PrivateImagePreparationError);
+  const damaged = Buffer.from(archive.png);
+  damaged[0] ^= 1;
+  await assert.rejects(readCopy(damaged), { code: "ERR_ASSERTION" });
+
+  const connections = new DrizzleReverbRepository(db);
+  assert.equal(await connections.connection("other", "sandbox"), null);
+  const record = await connections.connection("owner", "sandbox");
+  assert(record && record.shopId === "example" && record.version === "test");
+  const cipher = new CredentialCipher(key);
+  assert(cipher.decrypt(record, context) === canary);
+  assert.throws(() => cipher.decrypt(record, JSON.stringify(["reverb-pat-v1", "other", "sandbox"])));
+  assert.throws(() => new CredentialCipher(randomBytes(32).toString("hex")).decrypt(record, context));
+
   const requests = await db.select().from(schema.reverbDraftRequests);
   assert.equal(requests.length, 1);
   const [request] = requests;
@@ -87,6 +152,7 @@ async function rehearse() {
     "--publish", "127.0.0.1::5432", "--env", "POSTGRES_PASSWORD", "--env", "POSTGRES_DB=source_test", "postgres:18");
   assert.match(id, /^[a-f0-9]{64}$/);
   let stopped = false;
+  let restoreMs: number;
   try {
     const inside = (...args: string[]) => local("exec", "--user", "postgres", id, ...args);
     const port = /^127\.0\.0\.1:(\d+)$/.exec(local("port", id, "5432/tcp"));
@@ -102,16 +168,19 @@ async function rehearse() {
     }
     stage = "synthetic seed";
     const writer = connect("source_test", false);
-    try { await seed(writer); } finally { await writer.end(); }
+    let archive: PhotoArchive;
+    try { archive = await seed(writer); } finally { await writer.end(); }
     stage = "backup and restore";
+    const started = performance.now();
     inside("pg_dump", "-Fc", "-f", "/tmp/fixture.dump", "source_test");
     inside("createdb", "-T", "template0", "restore_test");
     inside("pg_restore", "--single-transaction", "--exit-on-error", "-d", "restore_test", "/tmp/fixture.dump");
+    restoreMs = Math.round(performance.now() - started);
     stage = "read-only comparison";
     const original = connect("source_test", true);
     const restored = connect("restore_test", true);
     try {
-      assert.deepEqual(await verify(restored, "restore_test"), await verify(original, "source_test"));
+      assert.deepEqual(await verify(restored, "restore_test", archive), await verify(original, "source_test", archive));
     } finally { await Promise.all([original.end(), restored.end()]); }
   } finally {
     try { local("stop", id); stopped = true; }
@@ -119,7 +188,8 @@ async function rehearse() {
   }
   stage = "temporary instance cleanup";
   assert(stopped);
-  console.log(JSON.stringify({ restored: true, migrations: expected.length, guards: guardNames.length,
+  console.log(JSON.stringify({ restored: true, dumpAndRestoreMs: restoreMs, migrations: expected.length, guards: guardNames.length,
+    photoBytes: true, photoRetention: true, syntheticKey: true, negativeControls: 4,
     ownerIsolation: true, manualNotes: 1, unresolvedRequests: 1, cleanupDeadlines: 1, stopped: true }));
 }
 

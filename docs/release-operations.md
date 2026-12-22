@@ -15,13 +15,15 @@ env -i HOME="$HOME" PATH="$PATH" node --import tsx scripts/rehearse-recovery.ts
 At the current baseline a pass exits 0 and reports all of the following.
 
 - The ordered hashes and timestamps match all 16 committed migrations on both copies. Seven normal-media guard names are present and enabled.
-- The same listing, destinations and one OfferUp note survive. A second owner cannot read the listing through the application repository.
+- The same listing, destinations and one OfferUp note survive. A generated PNG stored separately in memory matches the restored path, media type, length and independent SHA-256 digest. Its retention deadline is unchanged. A second owner cannot read the listing through the application repository.
 - One attempted Reverb creation still has no confirmed external ID. It needs reconciliation. The future cleanup deadline is unchanged.
-- The script stopped its own auto-removing instance.
+- A test credential generated for this process can be read through the restored connection metadata using a separately held temporary key and the correct owner and environment. The other owner cannot see the connection or photo.
+- Four negative controls fail as expected on both copies. Truncated and same-size damaged PNG copies are rejected. Neither the wrong owner context nor an unrelated temporary key can decrypt the test credential.
+- The script reports elapsed milliseconds for dump, database creation and restore, excluding startup and verification. It stopped its own auto-removing instance.
 
 A failure exits nonzero and reports the stage without dumping rows or database errors. If stopped externally, verify whether the rehearsal instance remains. Identify it by its unique container ID, disposable source database and temporary mounts before stopping anything. Never select an instance by image name alone. Never run migrations, cleanup jobs or a marketplace operator against a restored copy to “see if it works.”
 
-This exercise checks a database snapshot in isolation. It does not recover object bytes, prove the availability of decryption keys, reproduce production roles or cover transactions after the snapshot.
+The object copy, expected digest and temporary key exist only in this process, separate from the PostgreSQL dump. This models having an independent backup. It cannot prove real storage availability, backup integrity after a disaster, production key custody, role permissions or recovery of later transactions. Timing for one tiny sample cannot predict an outage duration. No private account, configured key or network storage is used.
 
 ## When a real restore might be necessary
 
