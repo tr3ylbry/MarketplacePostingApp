@@ -38,14 +38,15 @@ export function ReverbManagement({ listingId, initialState }: { listingId: strin
     <p>These are saved local details. Reverb is contacted only when you explicitly choose an action.</p>
     <button disabled={busy || !initialState.connected} onClick={() => check(false)}>Refresh Reverb Status</button>
     {publication?.providerState === "draft" && publication.externalListingId ? <button disabled={busy} onClick={() => check(true)}>Delete Reverb Draft</button> : null}
-    <button disabled={busy || !initialState.connected} onClick={() => start(async () => {
+    {initialState.closed && <p>Sold or archived locally. You can still check an existing draft.</p>}
+    <button disabled={busy || !initialState.connected || initialState.closed} onClick={() => start(async () => {
       try { const response = await loadReverbOptions(listingId); if (response.ok) { setOptions(response.data); setMessage(""); } else setMessage(response.error); }
       catch { setMessage("Reverb options could not be loaded. Try again later."); }
     })}>Load Reverb Options</button>
     <p role="status">{message}</p>
     <Link href="/settings/integrations/reverb">Reverb connection settings</Link>
   </section>
-    {options ? <ReverbDraftForm listingId={listingId} options={options} onCreated={() => router.refresh()} /> : null}
+    {options && !initialState.closed ? <ReverbDraftForm listingId={listingId} options={options} onCreated={() => router.refresh()} /> : null}
     <Link href={`/listings/${encodeURIComponent(listingId)}`}>Back to listing</Link>
   </div>;
 }

@@ -44,3 +44,13 @@ it("validates the application boundary independently of URL parsing", () => {
     expect(inventoryQuerySchema.safeParse(input).success).toBe(false);
   }
 });
+
+it("preserves local status alongside title and pagination and rejects ambiguous filters", () => {
+  const params = { q: "guitar", status: "sold", page: "2" };
+  expect(readInventoryLocation(params)).toMatchObject({ query: "guitar", status: "sold", page: 2 });
+  expect(isCanonicalInventoryLocation(params, "guitar", 2, "sold")).toBe(true);
+  expect(inventoryHref("guitar", 2, "sold")).toBe("/listings?q=guitar&status=sold&page=2");
+  for (const status of ["unknown", ["draft", "sold"], "published"]) {
+    expect(readInventoryLocation({ status }).error).toMatch(/status/);
+  }
+});

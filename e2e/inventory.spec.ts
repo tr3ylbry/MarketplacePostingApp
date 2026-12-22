@@ -65,6 +65,8 @@ test("inventory title search, URL pagination/history, owner isolation and final-
   await expect(dashboard.getByText("26 matching", { exact: true })).toBeVisible();
   await expect(dashboard.locator(".listing-card")).toHaveCount(25);
   await search.focus(); await page.keyboard.press("Tab");
+  await expect(page.getByRole("combobox", { name: "Local status" })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Search titles" })).toBeFocused();
   await page.keyboard.press("Tab"); await expect(page.getByRole("link", { name: "Clear search" })).toBeFocused();
   await page.getByRole("link", { name: "Next inventory page" }).click();
@@ -126,6 +128,21 @@ test("inventory title search, URL pagination/history, owner isolation and final-
   await expect(page).toHaveURL("http://127.0.0.1:3100/listings?q=Needle");
   await expect(dashboard.getByText("25 matching", { exact: true })).toBeVisible();
   await expect(dashboard.locator(".listing-card")).toHaveCount(25);
+  await dashboard.getByRole("link", { name: "Needle guitar 00", exact: true }).click();
+  const status = page.getByRole("region", { name: "Local inventory status" });
+  await status.getByLabel("Local status").selectOption("sold");
+  await status.getByRole("button", { name: "Save local status" }).click();
+  await expect(status.getByText("Saved local status: sold")).toBeVisible();
+  await expect(page.getByText(/Only local drafts can preview/)).toBeVisible();
+  await page.goto("/listings");
+  await search.fill("Needle");
+  await dashboard.getByRole("combobox", { name: "Local status" }).selectOption("sold");
+  await dashboard.getByRole("button", { name: "Search titles" }).click();
+  await expect(page).toHaveURL("http://127.0.0.1:3100/listings?q=Needle&status=sold");
+  await expect(dashboard.locator(".listing-card")).toHaveCount(1);
+  await expect(dashboard.getByRole("link", { name: "Needle guitar 00", exact: true })).toBeVisible();
+  await page.reload();
+  await expect(dashboard.getByRole("combobox", { name: "Local status" })).toHaveValue("sold");
   const foreignContext = await context.browser()!.newContext();
   try {
     await foreignContext.addCookies(await helpers.getCookies({ userId: other }));

@@ -5,7 +5,7 @@ import { inventoryHref } from "../inventoryNavigation";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
 vi.mock("../../../app/listings/actions", () => ({ deleteListingAction: vi.fn() }));
-const item: ListingSummary = { id: "item", title: "Synthetic guitar", askingPrice: { amount: 25, currency: "USD" }, status: "draft", condition: "good", categoryLabel: "Electric", createdAt: "2026-01-01T00:00:00.000Z" };
+const item: ListingSummary = { id: "item", title: "Synthetic guitar", askingPrice: { amount: 25, currency: "USD" }, status: "draft", condition: "good", categoryLabel: "Electric", updatedAt: "2026-01-01T00:00:00.000Z", createdAt: "2026-01-01T00:00:00.000Z" };
 const page = (overrides: Partial<InventoryPage> = {}): InventoryPage => ({ items: [], query: "", matchingCount: 0, page: 1, pageSize: 25, totalPages: 1, ...overrides });
 
 it("distinguishes empty inventory from no search matches, with an explicitly submitted GET search", () => {

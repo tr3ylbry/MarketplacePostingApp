@@ -1,5 +1,6 @@
 "use client";
 import { type CreateListingInput, validateListingInput } from "../listingFormInput";
+import { ListingChanges } from "./ListingChanges";
 import { marketplaceTiles } from "./MarketplacePicker";
 import { toFormInput } from "../listingFormMapping";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -12,6 +13,8 @@ interface ListingFormProps {
   hasSavedListings: boolean;
   mode: "create" | "edit";
   listing: Listing | null;
+  latest: Listing | null;
+  onReview: (apply: boolean) => void;
   onContinueToPreview: () => void;
   initialSelectedPlatforms: PlatformSiteKey[];
   onCreate: (input: CreateListingInput) => Promise<boolean>;
@@ -160,6 +163,8 @@ export function ListingForm({
   hasSavedListings,
   mode,
   listing,
+  latest,
+  onReview,
   onContinueToPreview,
   initialSelectedPlatforms,
   onCreate,
@@ -173,6 +178,7 @@ export function ListingForm({
   const [form, setForm] = useState<CreateListingInput>(
     buildInitialState(listing, initialSelectedPlatforms),
   );
+  const [reviewed, setReviewed] = useState(false);
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [showExitModal, setShowExitModal] = useState(false);
   const [hasSavedDraft, setHasSavedDraft] = useState(mode === "edit" && Boolean(listing));
@@ -210,6 +216,14 @@ export function ListingForm({
     };
   }, [showSavedToast]);
 
+  const returningFromReview = useRef(false);
+  useEffect(() => {
+    if (returningFromReview.current && !latest) {
+      returningFromReview.current = false;
+      titleInput.current?.focus();
+    }
+  }, [latest]);
+
   const nextInput = form;
 
   const validationErrors = useMemo(() => validateListingInput(nextInput), [nextInput]);
@@ -225,6 +239,7 @@ export function ListingForm({
     field: Key,
     value: CreateListingInput[Key],
   ) {
+    setReviewed(false);
     setIsDirty(true);
     setShowSavedToast(false);
     setForm((current) => ({ ...current, [field]: value }));
@@ -309,7 +324,23 @@ export function ListingForm({
 
   return (
     <>
-      <section className="panel">
+      {listing && latest && <ListingChanges base={listing} latest={latest} draft={form}
+        cancel={() => {
+          returningFromReview.current = true;
+          setIsDirty(true);
+          setShowSavedToast(false);
+          onReview(false);
+        }}
+        apply={merged => {
+          returningFromReview.current = true;
+          setForm(merged);
+          setIsDirty(true);
+          setReviewed(true);
+          setShowSavedToast(false);
+          onReview(true);
+        }} />}
+      <section className="panel" hidden={!!latest}>
+        {reviewed && isDirty && <p role="status">Changes combined. Review and save this version.</p>}
         <div className="panel-header">
           <div>
             <p className="panel-kicker">{mode === "edit" ? "Edit Listing" : "Create Listing"}</p>
@@ -749,7 +780,7 @@ export function ListingForm({
         </form>
       </section>
 
-      {activeErrors.length > 0 ? (
+      {!latest && activeErrors.length > 0 ? (
         <aside ref={errorSummary} tabIndex={-1} role="alert" aria-labelledby="listing-errors-title" className="validation-dock">
           <div className="validation-card">
             <p className="panel-kicker">Missing Fields</p>
@@ -763,7 +794,7 @@ export function ListingForm({
         </aside>
       ) : null}
 
-      {showSavedToast ? (
+      {!latest && showSavedToast ? (
         <div aria-live="polite" className="save-toast" role="status">
           <strong>Saved!</strong>
           <span>Your listing changes are ready.</span>

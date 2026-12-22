@@ -967,7 +967,7 @@ button:active:not(:disabled),
 .inventory-search, .inventory-pagination { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 .inventory-search { align-items: end; }
 .inventory-search label { display: grid; gap: 8px; flex: 1 1 16rem; min-width: 0; font-weight: 600; }
-.inventory-search input { width: 100%; border: 1px solid #d5dde5; border-radius: 14px; padding: 12px 14px; background: #fff; }
+.inventory-search input, .inventory-search select { width: 100%; border: 1px solid #d5dde5; border-radius: 14px; padding: 12px 14px; background: #fff; }
 .inventory-pagination { margin-top: 18px; }
 .inventory-pagination [aria-disabled="true"] { opacity: .55; }
 .listing-card-header > h3 { min-width: 0; }
@@ -1043,3 +1043,9 @@ button:active:not(:disabled),
 .marketplace-preferences legend { font-weight: 700; }
 .marketplace-preferences label { display: flex; min-height: 36px; cursor: pointer; }
 .marketplace-preferences p { margin: 8px 0 0; }
+
+.listing-changes { overflow-wrap: anywhere; }
+.listing-changes .checkbox-row input { flex-shrink: 0; }
+.listing-changes .checkbox-row span { white-space: pre-wrap; }
+.bundle-parts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.bundle-parts p { flex-basis: 100%; margin: 0; }

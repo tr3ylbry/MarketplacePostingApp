@@ -31,3 +31,16 @@ it("handles a listing with no selected marketplaces", () => {
   render(<PlatformPreview listing={listingFixture({ selectedPlatforms: [] })} />);
   expect(screen.getByText("No marketplaces selected")).toBeInTheDocument();
 });
+
+it("excludes legacy filenames from available preview photos just like the ZIP", () => {
+  const listing = listingFixture();
+  listing.images = [
+    { id: "old", listingId: listing.id, order: 0, source: { kind: "filename", name: "missing.png" } },
+    { id: "file", listingId: listing.id, order: 1, source: { kind: "vercel-blob", pathname: "private", originalFilename: "saved.png",
+      size: 50, contentType: "image/png", uploadedAt: listing.updatedAt } },
+  ];
+  render(<PlatformPreview listing={listing} />);
+  expect(screen.getByText(/Legacy filenames are excluded/)).toBeVisible();
+  expect(screen.getByText("1. saved.png")).toBeVisible();
+  expect(screen.queryByText(/missing.png/)).toBeNull();
+});

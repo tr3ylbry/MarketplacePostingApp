@@ -16,12 +16,13 @@ export function toDomainInput(input: CreateListingInput, previous?: Listing | nu
   };
 }
 export function toFormInput(listing: Listing): CreateListingInput {
+  const { videoUrl, ...attributes } = listing.attributes;
   return {
-    ...listing.attributes, ...listing.marketplaceDetails,
+    ...attributes, ...listing.marketplaceDetails,
     title: listing.title, description: listing.description, condition: listing.condition,
     price: listing.askingPrice.amount,
     purchasePrice: formatMoney(listing.acquisitionCost), shippingRate: formatMoney(listing.shippingRate),
-    youtubeLink: listing.attributes.videoUrl,
+    youtubeLink: videoUrl,
     selectedPlatforms: [...listing.selectedPlatforms], imageNames: imageNames(listing.images),
   };
 }

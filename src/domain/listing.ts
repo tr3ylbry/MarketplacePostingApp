@@ -34,9 +34,10 @@ export const listingInputSchema = z.object({
   marketplaceDetails: marketplaceDetailsSchema.prefault({}),
 });
 export type CreateListingInput = z.input<typeof listingInputSchema>;
+export const listingStatusSchema = z.enum(["draft", "active", "sold", "archived"]);
 export const listingSchema = listingInputSchema.extend({
   id: z.string().min(1),
-  status: z.enum(["draft", "active", "sold", "archived"]),
+  status: listingStatusSchema,
   createdAt: z.iso.datetime(), updatedAt: z.iso.datetime(),
   images: z.array(listingImageSchema).max(40),
   marketplaceListings: z.array(marketplaceListingSchema),
@@ -53,6 +54,9 @@ export const listingSchema = listingInputSchema.extend({
 });
 export type Listing = z.infer<typeof listingSchema>;
 export type ListingStatus = Listing["status"];
+export function isClosedListing(status: ListingStatus) {
+  return status === "sold" || status === "archived";
+}
 export function createListing(input: CreateListingInput): Listing {
   const values = listingInputSchema.parse(input);
   const timestamp = new Date().toISOString();

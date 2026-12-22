@@ -71,7 +71,7 @@ function photoName(name: string) {
   return stem(name.replace(/\.[^.]+$/, "")) + extension;
 }
 
-export function planListingPhotoBundle(
+function collectEntries(
   listing: Pick<Listing, "title" | "selectedPlatforms">,
   photos: readonly BundlePhoto[],
 ): PhotoBundlePlan {
@@ -83,26 +83,66 @@ export function planListingPhotoBundle(
     identities.add(photo.id);
   }
   const title = stem(listing.title);
-  const needed = new Map<string, BundlePhoto>();
+  const needed = new Set<string>();
   const entries: ZipEntry[] = [];
   for (const target of photoTargets) {
     if (!listing.selectedPlatforms.some(platform => platform === target.key)) continue;
     for (const [index, photo] of photos.slice(0, target.limit).entries()) {
       const path = `${title}_${target.folderLabel}Photos/${String(index + 1).padStart(2, "0")}_${photoName(photo.name)}`;
       entries.push({ photoId: photo.id, path: encoder.encode(path), size: photo.size });
-      needed.set(photo.id, { ...photo });
+      needed.add(photo.id);
     }
   }
   if (!entries.length) throw new Error("Choose a marketplace and add a saved photo before downloading a bundle.");
-  const sourceBytes = [...needed.values()].reduce((sum, photo) => integer(sum + photo.size, Number.MAX_SAFE_INTEGER), 0);
-  const layout = calculateZipLayout(entries.map(entry => ({ size: entry.size, pathLength: entry.path.length })));
-  if (sourceBytes > MAX_BUNDLE_SOURCE_BYTES || layout.zipBytes > MAX_BUNDLE_ZIP_BYTES) {
-    throw new Error("Photo bundle exceeds 32 MiB of source photos or 64 MiB of ZIP data. Use fewer or smaller photos, or select fewer marketplaces. No bundle photos were downloaded.");
-  }
   const downloadTitle = listing.title && listing.title.length <= MAX_STEM_LENGTH
     && encoder.encode(listing.title).length <= MAX_STEM_LENGTH && !unsafeName(listing.title) && !/[:*?"<>|]/.test(listing.title)
     ? listing.title : title;
-  return { photos: [...needed.values()], entries, sourceBytes, layout, downloadName: `${downloadTitle}_PhotoBundle.zip` };
+  return layoutFor(photos.filter(photo => needed.has(photo.id)).map(photo => ({ ...photo })), entries, `${downloadTitle}_PhotoBundle.zip`);
+}
+
+function layoutFor(photos: BundlePhoto[], entries: ZipEntry[], downloadName: string): PhotoBundlePlan {
+  const sourceBytes = photos.reduce((sum, photo) => integer(sum + photo.size, Number.MAX_SAFE_INTEGER), 0);
+  const layout = calculateZipLayout(entries.map(entry => ({ size: entry.size, pathLength: entry.path.length })));
+  return { photos, entries, sourceBytes, layout, downloadName };
+}
+
+function fits(plan: PhotoBundlePlan) {
+  return plan.sourceBytes <= MAX_BUNDLE_SOURCE_BYTES && plan.layout.zipBytes <= MAX_BUNDLE_ZIP_BYTES;
+}
+
+export function planListingPhotoBundle(
+  listing: Pick<Listing, "title" | "selectedPlatforms">, photos: readonly BundlePhoto[],
+) {
+  const plan = collectEntries(listing, photos);
+  if (!fits(plan)) throw new Error("Photo bundle exceeds 32 MiB of source photos or 64 MiB of ZIP data. Use fewer or smaller photos, or select fewer marketplaces. No bundle photos were downloaded.");
+  return plan;
+}
+
+// Assign positions and folder limits once, before partitioning. Keep every
+// occurrence of one photo together so a later part never needs it again.
+export function planPhotoBundleParts(
+  listing: Pick<Listing, "title" | "selectedPlatforms">, photos: readonly BundlePhoto[],
+): PhotoBundlePlan[] {
+  const full = collectEntries(listing, photos);
+  if (fits(full)) return [full];
+  const parts: PhotoBundlePlan[] = [];
+  let start = 0;
+  while (start < full.photos.length) {
+    let part: PhotoBundlePlan | undefined;
+    for (let end = start + 1; end <= full.photos.length; end++) {
+      const group = full.photos.slice(start, end);
+      const ids = new Set(group.map(photo => photo.id));
+      const candidate = layoutFor(group, full.entries.filter(entry => ids.has(entry.photoId)), full.downloadName);
+      if (!fits(candidate)) break;
+      part = candidate;
+    }
+    if (!part) throw new Error("A single photo exceeds the download limits. Choose a smaller photo.");
+    parts.push(part);
+    start += part.photos.length;
+  }
+  return parts.map((part, index) => ({
+    ...part, downloadName: full.downloadName.replace(/\.zip$/, `_part-${index + 1}-of-${parts.length}.zip`),
+  }));
 }
 
 export async function yieldBundleWork(signal: AbortSignal) {
@@ -135,6 +175,7 @@ export async function buildListingPhotoBundle(
   readPhoto: (photo: BundlePhoto, signal: AbortSignal) => Promise<ArrayBuffer>,
   { signal, onProgress }: { signal: AbortSignal; onProgress?: (phase: "Reading" | "Preparing" | "Building", completed: number, total: number) => void },
 ) {
+  if (!fits(plan)) throw new Error("Photo bundle exceeds download limits.");
   const sources = new Map<string, { buffer: ArrayBuffer; crc: number }>();
   const parts: BlobPart[] = [];
   const centralParts: BlobPart[] = [];

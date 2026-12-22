@@ -14,7 +14,9 @@ A single plan determines which photos are needed and the exact ZIP size before a
 
 Current application folder limits are eBay 24, Craigslist 24, Reverb 25, OfferUp 12 and Facebook Marketplace 10, in that order. They are application behavior, not newly verified provider requirements. A photo included in several folders counts once toward source bytes but once per folder toward archive bytes. Two different image IDs with the same filename remain distinct ordered photos.
 
-For each entry, planning includes its payload, 30-byte local header, 46-byte central record and its encoded path twice; the end record adds 22 bytes. Sizes, arithmetic, entry counts, encoded path lengths and ZIP32 offsets are checked. ZIP64 is not supported. No-target/empty and oversized plans return an actionable error, with no image GETs and no partial archive. To retry an oversized bundle, remove or reduce photos, or save fewer selected marketplaces. The app does not silently drop selected photos or split downloads.
+For each entry, planning includes its payload, 30-byte local header, 46-byte central record and its encoded path twice; the end record adds 22 bytes. Sizes, arithmetic, entry counts, encoded path lengths and ZIP32 offsets are checked. ZIP64 is not supported. No-target/empty and oversized plans return an actionable error, with no image GETs and no partial archive. If a single ZIP would exceed either cap, the gallery offers numbered parts. Choose each part separately. No file is read for the bundle until a part is chosen. Each part is a complete ZIP. Extract the contents into one folder, merging matching folders. Keep parts from different saves separate.
+
+Each part respects both limits. Photo numbers and per-marketplace limits are assigned across the entire selection before splitting. All copies of a photo stay in one part. Changing the listing invalidates the displayed plan. No part changes marketplace choices, removes photos or strips metadata.
 
 ## Reading, responsiveness and memory
 

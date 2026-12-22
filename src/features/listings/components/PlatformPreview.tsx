@@ -148,7 +148,8 @@ export function PlatformPreview({ listing, onBack }: PlatformPreviewProps) {
     );
   }
 
-  const activeListing = listing;
+  // A legacy filename has no bytes. Count and order the same files as the ZIP.
+  const activeListing = { ...listing, images: listing.images.filter(image => image.source.kind === "vercel-blob") };
   const adapter = filteredAdapters[clampedAdapterIndex];
   const draft = adapter.createDraft(activeListing);
   const validation = adapter.validate(activeListing);
@@ -254,6 +255,8 @@ export function PlatformPreview({ listing, onBack }: PlatformPreviewProps) {
         </div>
       ))}
 
+      {activeListing.images.length !== listing.images.length &&
+        <p>Legacy filenames are excluded from photo counts and downloads. Upload the original files to include them.</p>}
       {formatted.photoSets.map((photoSet) => (
         <div className="preview-group" key={photoSet.key}>
           <div className="preview-group-header">

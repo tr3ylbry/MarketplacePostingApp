@@ -126,3 +126,7 @@ Live-account testing is never implied by `REVERB_ENVIRONMENT=live` and requires 
 ## Deferred
 
 No live publishing, sync/update endpoint, orders, offers, messages, payouts, eBay API, Facebook automation, jobs, queues, AI, teams, billing or public deployment. Additional operational controls (PAT rotation automation, rate-limit scheduling, ambiguous-attempt operator UI and photo ingestion observability) are future focused work, not hidden background behavior.
+
+## Local inventory status
+
+Sold and archived items cannot start new draft preparation or creation. A local status change advances the listing version, invalidating older reviews. Local status changes do not contact Reverb, cancel in-flight requests or close remote listings. Existing status reconciliation and explicit draft management remain available. Check the shop separately after a sale.

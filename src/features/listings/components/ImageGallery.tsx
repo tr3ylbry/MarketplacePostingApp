@@ -1,4 +1,5 @@
 "use client";
+import type { PhotoBundlePlan } from "../photoBundle";
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import type { Listing } from "../../../domain/listing";
@@ -22,7 +23,7 @@ function uploadFile(url: string, file: File, onProgress: (percent: number) => vo
   });
 }
 
-export function ImageGallery({ listing, onChange, disabled = false }: { listing: Listing; onChange?: (listing: Listing) => void; disabled?: boolean }) {
+export function ImageGallery({ listing, onChange, onChanging, disabled = false }: { listing: Listing; onChange?: (listing: Listing) => void; onChanging?: (busy: boolean) => void; disabled?: boolean }) {
   const [ready, setReady] = useState(false);
   // Server-rendered controls must not accept files before handlers are attached.
   useEffect(() => { setReady(true); }, []);
@@ -37,7 +38,9 @@ export function ImageGallery({ listing, onChange, disabled = false }: { listing:
   const mounted = useRef(false);
   const bundleOperation = useRef<{ controller: AbortController; timedOut: boolean } | null>(null);
   const downloadCleanups = useRef(new Set<() => void>());
-  const bundleButton = useRef<HTMLButtonElement>(null);
+  const bundleButton = useRef<HTMLButtonElement | null>(null);
+  const [partition, setPartition] = useState<{ listing: Listing; parts: PhotoBundlePlan[] } | null>(null);
+  const parts = partition?.listing === listing ? partition.parts : [];
   const focusBundle = useRef(false);
   const [bundling, setBundling] = useState(false);
   useEffect(() => {
@@ -60,10 +63,11 @@ export function ImageGallery({ listing, onChange, disabled = false }: { listing:
   const images = [...listing.images].sort((a, b) => a.order - b.order);
   const hasFiles = images.some(image => image.source.kind === "vercel-blob");
   async function run(operation: () => Promise<string>) {
+    onChanging?.(true);
     setBusy(true); setError(null); setStatus("");
     try { setStatus(await operation()); }
     catch (error) { setStatus(""); setError(error instanceof Error ? error.message : "Image operation failed. Try again."); }
-    finally { setBusy(false); }
+    finally { setBusy(false); onChanging?.(false); }
   }
   async function upload(files: File[]) {
     await run(async () => {
@@ -107,22 +111,31 @@ export function ImageGallery({ listing, onChange, disabled = false }: { listing:
       return "Photo removed from this local listing.";
     });
   }
-  async function bundle() {
+  async function bundle(button: HTMLButtonElement, partIndex?: number) {
     // A synchronous ref guard also covers clicks before React commits disabled controls.
     if (bundleOperation.current || busy || disabled) return;
     const operation = { controller: new AbortController(), timedOut: false };
     bundleOperation.current = operation;
+    bundleButton.current = button;
     const { signal } = operation.controller;
     const current = () => mounted.current && bundleOperation.current === operation;
     let deadline: ReturnType<typeof setTimeout> | undefined;
     setBusy(true); setBundling(true); setError(null); setStatus("Planning photo bundle…");
     try {
-      const [{ planListingPhotoBundle, buildListingPhotoBundle }, { readBundlePhoto, initiateBundleDownload, BUNDLE_TIMEOUT_MS }] = await Promise.all([
+      const [{ planPhotoBundleParts, buildListingPhotoBundle }, { readBundlePhoto, initiateBundleDownload, BUNDLE_TIMEOUT_MS }] = await Promise.all([
         import("../photoBundle"), import("../photoBundleDownload"),
       ]);
       signal.throwIfAborted();
-      const plan = planListingPhotoBundle(listing, images.flatMap(image => image.source.kind === "vercel-blob"
-        ? [{ id: image.id, name: imageName(image), size: image.source.size }] : []));
+      const plans = partIndex === undefined ? planPhotoBundleParts(listing, images.flatMap(image => image.source.kind === "vercel-blob"
+        ? [{ id: image.id, name: imageName(image), size: image.source.size }] : [])) : parts;
+      if (partIndex === undefined && plans.length > 1) {
+        setPartition({ listing, parts: plans });
+        setStatus("");
+        setError("The full ZIP exceeds 32 MiB of source photos or 64 MiB of ZIP data. No download started. Choose a part below.");
+        return;
+      }
+      const plan = plans[partIndex ?? 0];
+      if (!plan) throw new Error("The listing changed. Plan the bundle again.");
       deadline = setTimeout(() => { operation.timedOut = true; operation.controller.abort(); }, BUNDLE_TIMEOUT_MS);
       const zip = await buildListingPhotoBundle(plan,
         (photo, signal) => readBundlePhoto(imageReadPath(listing.id, photo.id), photo.size, signal),
@@ -130,7 +143,7 @@ export function ImageGallery({ listing, onChange, disabled = false }: { listing:
       signal.throwIfAborted();
       const cleanup = initiateBundleDownload(zip, plan.downloadName, signal, cleanup => downloadCleanups.current.delete(cleanup));
       downloadCleanups.current.add(cleanup);
-      if (current()) setStatus("Photo bundle prepared.");
+      if (current()) setStatus(partIndex === undefined ? "Photo bundle prepared." : `Part ${partIndex + 1} of ${parts.length} prepared.`);
     } catch (error) {
       if (current()) {
         setStatus(signal.aborted && !operation.timedOut ? "Photo bundle cancelled." : "");
@@ -152,7 +165,14 @@ export function ImageGallery({ listing, onChange, disabled = false }: { listing:
       {hasFiles && !listing.selectedPlatforms.length &&
         <p>Select a marketplace in the editor and save to download a photo bundle.</p>}
       {hasFiles && listing.selectedPlatforms.length > 0 ? <>
-        <button ref={bundleButton} className="secondary-button" type="button" onClick={bundle} aria-describedby="photo-bundle-limits">Download Photo Bundle</button>
+        <button className="secondary-button" type="button" onClick={event => bundle(event.currentTarget)} aria-describedby="photo-bundle-limits">Download Photo Bundle</button>
+        {parts.length > 0 && <div className="bundle-parts">
+          <p>Download each part separately. Extract all parts into the same folder to keep the original photo order.</p>
+          {parts.map((part, index) => <button key={part.downloadName} className="secondary-button" type="button"
+            onClick={event => bundle(event.currentTarget, index)} aria-describedby="photo-bundle-limits">
+            Download part {index + 1} of {parts.length} · {(part.layout.zipBytes / 1048576).toFixed(1)} MiB
+          </button>)}
+        </div>}
         <p id="photo-bundle-limits">Uses the last saved marketplace selection. Files may contain location or camera metadata. Check them before sharing. Bundle limits: 32 MiB of needed photos and 64 MiB ZIP. Marketplace folders may repeat photos.</p>
       </> : null}
       <ol className="photo-grid" style={{ listStyle: "none", padding: 0 }}>

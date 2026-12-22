@@ -17,16 +17,16 @@ export default async function ListingsPage({ searchParams }: { searchParams: Pro
   let retryHref: string | undefined;
   if (!error) {
     // Redirect outside the database error handler so Next's control flow propagates.
-    if (!isCanonicalInventoryLocation(params, request.query, request.page)) redirect(inventoryHref(request.query, request.page));
-    try { inventory = await listingService().listInventory(user.id, { query: request.query, page: request.page }); }
+    if (!isCanonicalInventoryLocation(params, request.query, request.page, request.status)) redirect(inventoryHref(request.query, request.page, request.status));
+    try { inventory = await listingService().listInventory(user.id, { query: request.query, page: request.page, status: request.status }); }
     catch {
       error = "Saved inventory could not be loaded. Try again or clear the search.";
-      retryHref = inventoryHref(request.query, request.page);
+      retryHref = inventoryHref(request.query, request.page, request.status);
     }
-    if (inventory && inventory.page !== request.page) redirect(inventoryHref(request.query, inventory.page));
+    if (inventory && inventory.page !== request.page) redirect(inventoryHref(request.query, inventory.page, request.status));
   }
   return <section className="panel-stack">
     <div className="panel panel-stack"><Link className="primary-button" href="/listings/new">Create New Listing</Link><ImportLocalListings /></div>
-    <ListingDashboard inventory={inventory} query={request.query} error={error} invalidSearch={!!request.error} retryHref={retryHref} />
+    <ListingDashboard inventory={inventory} query={request.query} status={request.status} error={error} invalidSearch={!!request.error} retryHref={retryHref} />
   </section>;
 }
