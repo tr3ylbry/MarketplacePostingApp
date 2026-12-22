@@ -1,5 +1,6 @@
 "use client";
-import { type CreateListingInput, validateListingInput } from "../listingFormInput";
+import { type CreateListingInput, invalidOptionalAmount, validateListingInput } from "../listingFormInput";
+import { parseListingAmount } from "../../../domain/money";
 import { ListingChanges } from "./ListingChanges";
 import { marketplaceTiles } from "./MarketplacePicker";
 import { toFormInput } from "../listingFormMapping";
@@ -8,6 +9,8 @@ import {
   type Listing,
   type PlatformSiteKey,
 } from "../../../domain/listing";
+
+export type EditorDestination = "inventory" | "new";
 
 interface ListingFormProps {
   hasSavedListings: boolean;
@@ -18,12 +21,10 @@ interface ListingFormProps {
   onContinueToPreview: () => void;
   initialSelectedPlatforms: PlatformSiteKey[];
   onCreate: (input: CreateListingInput) => Promise<boolean>;
-  onCreateAndExit: (input: CreateListingInput) => Promise<boolean>;
+  onSaveAndExit: (input: CreateListingInput, destination: EditorDestination) => Promise<boolean>;
   onUpdate: (listingId: string, input: CreateListingInput) => Promise<boolean>;
   onDelete: (listingId: string) => void;
-  onExitToHome: () => void;
-  onOpenManage: () => void;
-  onStartCreate: () => void;
+  onLeave: (destination: EditorDestination) => void;
 }
 
 const emptyState: CreateListingInput = {
@@ -44,7 +45,7 @@ const emptyState: CreateListingInput = {
   reverbAdditionalSubcategory: "",
   title: "",
   description: "",
-  price: 0,
+  price: "",
   condition: "",
   youtubeLink: "",
   purchasePrice: "",
@@ -71,28 +72,6 @@ function buildInitialState(
   }
 
   return toFormInput(listing);
-}
-
-function normalizeCurrencyInput(value: string) {
-  const trimmed = value.trim();
-
-  if (!trimmed) {
-    return "";
-  }
-
-  const normalized = trimmed.replace(/[^0-9.]/g, "");
-
-  if (!normalized) {
-    return "";
-  }
-
-  if (!normalized.includes(".")) {
-    const wholeDollars = Number(normalized);
-    return Number.isFinite(wholeDollars) ? `${wholeDollars.toFixed(2)}` : "";
-  }
-
-  const parsed = Number(normalized);
-  return Number.isFinite(parsed) ? parsed.toFixed(2) : "";
 }
 
 const lowercaseWords = new Set([
@@ -168,19 +147,18 @@ export function ListingForm({
   onContinueToPreview,
   initialSelectedPlatforms,
   onCreate,
-  onCreateAndExit,
+  onSaveAndExit,
   onUpdate,
   onDelete,
-  onExitToHome,
-  onOpenManage,
-  onStartCreate,
+  onLeave,
 }: ListingFormProps) {
   const [form, setForm] = useState<CreateListingInput>(
     buildInitialState(listing, initialSelectedPlatforms),
   );
   const [reviewed, setReviewed] = useState(false);
   const [submitAttempted, setSubmitAttempted] = useState(false);
-  const [showExitModal, setShowExitModal] = useState(false);
+  const [destination, setDestination] = useState<EditorDestination | null>(null);
+  const showExitModal = destination !== null;
   const [hasSavedDraft, setHasSavedDraft] = useState(mode === "edit" && Boolean(listing));
   const [isDirty, setIsDirty] = useState(false);
   const [showSavedToast, setShowSavedToast] = useState(false);
@@ -245,21 +223,11 @@ export function ListingForm({
     setForm((current) => ({ ...current, [field]: value }));
   }
 
-  function updateMoneyStringField<Key extends keyof CreateListingInput>(field: Key, value: string) {
-    updateField(field, value as CreateListingInput[Key]);
-  }
-
-  function handlePriceChange(value: string) {
-    updateField("price", Number(value.replace(/[^0-9.]/g, "")) || 0);
-  }
-
-  function handlePriceBlur(value: string) {
-    const normalized = normalizeCurrencyInput(value);
-    updateField("price", normalized ? Number(normalized) : 0);
-  }
-
-  function handleMoneyBlur<Key extends keyof CreateListingInput>(field: Key, value: string) {
-    updateField(field, normalizeCurrencyInput(value) as CreateListingInput[Key]);
+  function formatAmount(field: "price" | "shippingRate" | "purchasePrice") {
+    const amount = parseListingAmount(form[field]);
+    if (!Number.isFinite(amount)) return;
+    const formatted = field === "price" ? amount : amount.toFixed(2);
+    if (form[field] !== formatted) setForm(current => ({ ...current, [field]: formatted }));
   }
 
   function handleDelete() {
@@ -298,25 +266,26 @@ export function ListingForm({
   }
 
   function handleExitClick() {
-    setShowExitModal(true);
+    setDestination("inventory");
   }
 
   function handleExitWithoutSaving() {
-    setShowExitModal(false);
-    onExitToHome();
+    if (!destination) return;
+    setDestination(null);
+    onLeave(destination);
   }
 
   async function handleSaveAndExit() {
     setSubmitAttempted(true);
 
     if (validationErrors.length > 0) {
-      setShowExitModal(false);
+      setDestination(null);
       setValidationAttempt(value => value + 1);
       return;
     }
 
-    if (!await onCreateAndExit(nextInput)) { setShowExitModal(false); return; }
-    setShowExitModal(false);
+    if (destination) await onSaveAndExit(nextInput, destination);
+    setDestination(null);
   }
 
   const canContinue = hasSavedDraft && !isDirty;
@@ -350,7 +319,7 @@ export function ListingForm({
             {mode === "create" ? (
               <>
                 {hasSavedListings ? (
-                  <button className="secondary-button" onClick={onOpenManage} type="button">
+                  <button className="secondary-button" onClick={() => isDirty ? handleExitClick() : onLeave("inventory")} type="button">
                     Edit & Delete
                   </button>
                 ) : null}
@@ -365,7 +334,7 @@ export function ListingForm({
               </button>
             ) : null}
             {mode === "edit" ? (
-              <button className="secondary-button" onClick={onStartCreate} type="button">
+              <button className="secondary-button" onClick={() => isDirty ? setDestination("new") : onLeave("new")} type="button">
                 Create A Listing
               </button>
             ) : null}
@@ -432,12 +401,13 @@ export function ListingForm({
                 <RequiredLabel label="Price" required />
                 <input
                   aria-required="true"
-                  inputMode="numeric"
-                  onChange={(event) => handlePriceChange(event.target.value)}
-                  onBlur={(event) => handlePriceBlur(event.target.value)}
+                  inputMode="decimal"
+                  aria-invalid={submitAttempted && !(parseListingAmount(form.price) > 0)}
+                  onChange={event => updateField("price", event.target.value)}
+                  onBlur={() => formatAmount("price")}
                   placeholder="39.00"
                   type="text"
-                  value={form.price > 0 ? String(form.price) : ""}
+                  value={form.price}
                 />
               </label>
 
@@ -691,9 +661,11 @@ export function ListingForm({
                 <label>
                   <RequiredLabel label="Shipping Rate" required />
                   <input
-                    inputMode="numeric"
-                    onChange={(event) => updateMoneyStringField("shippingRate", event.target.value)}
-                    onBlur={(event) => handleMoneyBlur("shippingRate", event.target.value)}
+                    inputMode="decimal"
+                    aria-required="true"
+                    aria-invalid={submitAttempted && !Number.isFinite(parseListingAmount(form.shippingRate))}
+                    onChange={event => updateField("shippingRate", event.target.value)}
+                    onBlur={() => formatAmount("shippingRate")}
                     placeholder="49.99"
                     type="text"
                     value={form.shippingRate}
@@ -737,11 +709,10 @@ export function ListingForm({
                 <label>
                   <RequiredLabel label="What You Paid" />
                   <input
-                    inputMode="numeric"
-                    onChange={(event) =>
-                      updateMoneyStringField("purchasePrice", event.target.value)
-                    }
-                    onBlur={(event) => handleMoneyBlur("purchasePrice", event.target.value)}
+                    inputMode="decimal"
+                    aria-invalid={submitAttempted && invalidOptionalAmount(form.purchasePrice)}
+                    onChange={event => updateField("purchasePrice", event.target.value)}
+                    onBlur={() => formatAmount("purchasePrice")}
                     placeholder="850.00"
                     type="text"
                     value={form.purchasePrice}
@@ -801,15 +772,14 @@ export function ListingForm({
         </div>
       ) : null}
 
-      <dialog ref={exitDialog} onCancel={() => setShowExitModal(false)}
+      <dialog ref={exitDialog} onCancel={() => setDestination(null)}
         aria-labelledby="exit-create-title"
         className="modal-card"
       >
         <p className="panel-kicker">Exit Listing</p>
         <h2 id="exit-create-title">Save Before Leaving?</h2>
         <p className="modal-copy">
-          You can save this listing before returning to the home page, or leave
-          without saving.
+          Save your changes before {destination === "new" ? "starting a new listing" : "returning to saved listings"}, or leave without saving.
         </p>
         <div className="modal-actions">
           <button className="primary-button" onClick={handleSaveAndExit} type="button">
@@ -825,7 +795,7 @@ export function ListingForm({
           <button
             ref={cancelExit}
             className="secondary-button"
-            onClick={() => setShowExitModal(false)}
+            onClick={() => setDestination(null)}
             type="button"
           >
             Cancel

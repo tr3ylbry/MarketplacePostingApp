@@ -99,3 +99,14 @@ it("does not accept local note IDs as imported publication history", async () =>
   await expect(service.importListings(ownerId, [listing])).rejects.toThrow();
   expect(repository.importListings).not.toHaveBeenCalled();
 });
+
+it.each(["askingPrice", "shippingRate", "acquisitionCost"])("rejects fractional cents in %s before writing", async field => {
+  const { repository, service } = setup();
+  const listing = listingFixture();
+  const input = { ...listing, [field]: { amount: 9.999, currency: "USD" } };
+  await expect(service.createListing(ownerId, input)).rejects.toThrow();
+  await expect(service.updateListing(ownerId, listing.id, input, listing.updatedAt)).rejects.toThrow();
+  expect(repository.create).not.toHaveBeenCalled();
+  expect(repository.getById).not.toHaveBeenCalled();
+  expect(repository.update).not.toHaveBeenCalled();
+});

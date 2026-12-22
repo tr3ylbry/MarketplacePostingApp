@@ -5,7 +5,7 @@ import type { Listing, PlatformSiteKey } from "../../../domain/listing";
 import { createListingAction, updateListingAction, deleteListingAction } from "../../../app/listings/actions";
 import { deleteListingPrompt } from "./DeleteListingButton";
 import { needsReview } from "./ListingChanges";
-import { ListingForm } from "./ListingForm";
+import { ListingForm, type EditorDestination } from "./ListingForm";
 import { MarketplacePicker } from "./MarketplacePicker";
 import { toDomainInput } from "../listingFormMapping";
 import type { CreateListingInput } from "../listingFormInput";
@@ -30,7 +30,10 @@ export function ListingEditor({ initialListing }: { initialListing: Listing | nu
     }
   }
   const [error, setError] = useState<string | null>(null);
-  async function save(input: CreateListingInput, exit = false) {
+  function leave(destination: EditorDestination) {
+    router.push(destination === "new" ? "/listings/new" : "/listings");
+  }
+  async function save(input: CreateListingInput, exit?: EditorDestination) {
     setPending(true); setError(null);
     try {
       const payload = { ...toDomainInput(input, listing), imageNames: input.imageNames };
@@ -41,7 +44,7 @@ export function ListingEditor({ initialListing }: { initialListing: Listing | nu
         return false;
       }
       setListing(result.data);
-      if (exit) router.push("/listings");
+      if (exit) leave(exit);
       else if (!listing) router.replace(`/listings/${encodeURIComponent(result.data.id)}/edit`);
       return true;
     } catch { setError("Could not save the listing. Your edits are still here; try again."); return false; }
@@ -69,9 +72,9 @@ export function ListingEditor({ initialListing }: { initialListing: Listing | nu
           setError(apply ? null : "Your edits are based on an older version. Save to review newer changes again.");
         }} mode={listing ? "edit" : "create"} initialSelectedPlatforms={platforms} hasSavedListings
         onCreate={input => save(input)} onUpdate={(_id, input) => save(input)}
-        onCreateAndExit={input => save(input, true)} onDelete={remove}
+        onSaveAndExit={save} onDelete={remove}
         onContinueToPreview={() => { if (listing) router.push(`/listings/${encodeURIComponent(listing.id)}`); }}
-        onExitToHome={() => router.push("/listings")} onOpenManage={() => router.push("/listings")} onStartCreate={() => router.push("/listings/new")} />
+        onLeave={leave} />
     </fieldset>
     {listing ? <ImageGallery listing={listing} onChange={photoChanged} onChanging={setChangingPhotos} disabled={pending || !!latest} /> : null}
   </>;

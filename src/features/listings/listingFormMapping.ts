@@ -1,5 +1,5 @@
 import { createListing, updateListing, listingSchema, type Listing, type CreateListingInput as DomainInput } from "../../domain/listing";
-import { createMoney, formatMoney } from "../../domain/money";
+import { createMoney, formatMoney, parseListingAmount, type Money } from "../../domain/money";
 import { imageName, imageNames, imagesFromNames } from "../../domain/listingImage";
 import type { CreateListingInput } from "./listingFormInput";
 
@@ -8,12 +8,17 @@ export function toDomainInput(input: CreateListingInput, previous?: Listing | nu
     title: input.title, description: input.description, condition: input.condition,
     // A selection-only edit must preserve a distinct saved category.
     category: previous && previous.attributes.type === input.type ? previous.category : input.type,
-    askingPrice: createMoney(input.price),
-    acquisitionCost: input.purchasePrice.trim() ? createMoney(Number(input.purchasePrice)) : undefined,
-    shippingRate: input.shippingRate.trim() ? createMoney(Number(input.shippingRate)) : undefined,
+    askingPrice: createMoney(parseListingAmount(input.price)),
+    acquisitionCost: input.purchasePrice.trim() ? createMoney(parseListingAmount(input.purchasePrice)) : undefined,
+    shippingRate: input.shippingRate.trim() ? createMoney(parseListingAmount(input.shippingRate)) : undefined,
     attributes: { ...input, videoUrl: input.youtubeLink },
     selectedPlatforms: input.selectedPlatforms, marketplaceDetails: input,
   };
+}
+// A legacy amount that needs correction must not be rounded by opening the editor.
+function editableAmount(value?: Money) {
+  if (value && !Number.isFinite(parseListingAmount(value.amount))) return String(value.amount);
+  return formatMoney(value);
 }
 export function toFormInput(listing: Listing): CreateListingInput {
   const { videoUrl, ...attributes } = listing.attributes;
@@ -21,7 +26,7 @@ export function toFormInput(listing: Listing): CreateListingInput {
     ...attributes, ...listing.marketplaceDetails,
     title: listing.title, description: listing.description, condition: listing.condition,
     price: listing.askingPrice.amount,
-    purchasePrice: formatMoney(listing.acquisitionCost), shippingRate: formatMoney(listing.shippingRate),
+    purchasePrice: editableAmount(listing.acquisitionCost), shippingRate: editableAmount(listing.shippingRate),
     youtubeLink: videoUrl,
     selectedPlatforms: [...listing.selectedPlatforms], imageNames: imageNames(listing.images),
   };

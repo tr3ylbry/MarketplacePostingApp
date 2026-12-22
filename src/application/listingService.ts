@@ -1,4 +1,5 @@
 import { manualPostPrefix, manualSiteSchema } from "../domain/marketplaceListing";
+import { parseListingAmount } from "../domain/money";
 import { z } from "zod";
 import { createListing, listingInputSchema, listingSchema, listingStatusSchema, updateListing } from "../domain/listing";
 import { imagesFromNames } from "../domain/listingImage";
@@ -11,7 +12,9 @@ import { inventoryQuerySchema } from "./inventory";
 const idSchema = z.string().trim().min(1).max(200);
 export const listingMutationSchema = listingInputSchema.extend({
   imageNames: z.array(z.string().min(1).max(255)).max(40).default([]),
-});
+}).refine(values => [values.askingPrice, values.shippingRate, values.acquisitionCost]
+  .every(money => !money || parseListingAmount(money.amount) === money.amount),
+"Use USD amounts with at most two decimal places.");
 
 export function createListingService(repository: ListingRepository, storage?: ImageStorage) {
   return {
