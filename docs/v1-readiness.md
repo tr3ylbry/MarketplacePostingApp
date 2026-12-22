@@ -27,10 +27,10 @@ Run [the isolated walkthrough](isolated-walkthrough.md) and [the offer simulatio
 
 For a disposable rehearsal, use a fresh private PostgreSQL instance with no mounts from development. Use the locked migrations and synthetic identities only. Do not run the app, cleanup or an operator against the restored copy.
 
-1. Apply the committed schema to the empty source. Seed a synthetic owner, one saved listing with eBay and Reverb selected, a Reverb request with a possible submission and no confirmed ID, and a future image cleanup deadline.
+1. Apply the committed schema to the empty source. Seed a synthetic owner, one saved listing with eBay and Reverb selected, a generated image, a connection with a synthetic encrypted value, a Reverb request with a possible submission and no confirmed ID, and a future image cleanup deadline. Hold the synthetic photo copy and key separately.
 2. Take a PostgreSQL custom-format dump. Restore it into a second empty database created from template0. Use a single transaction, stop on any error and keep the original intact. Keep all data inside the disposable environment.
 3. Compare every source migration hash and timestamp in order with both journals. Check that the expected triggers are enabled. At migration 0015 the baseline has 16 entries and seven normal-media triggers. Verify owner-only listing access, unchanged selections, the outstanding request and the exact future deadline.
-4. Record only counts and outcomes. Remove the disposable instance after verification. This exercise cannot establish that separate object bytes or encryption keys can be recovered.
+4. Record only counts and outcomes. Remove the disposable instance after verification. Verify the generated photo bytes and retention deadline, access to the synthetic encrypted value and all four rejection controls. This exercise cannot establish real backup or key availability.
 
 For real recovery, first suspend mutations and cleanup. Preserve the old database, retained objects and evidence. Restore offline to a separate target only under explicit approval. Check database identity, migration history, role permissions, private object inventory and key availability independently. Reconcile the gap after the backup. Missing later actions, conflicting evidence or lost key material keep affected operations blocked. Never use a rollback to clear uncertainty or silently replay work.
 
