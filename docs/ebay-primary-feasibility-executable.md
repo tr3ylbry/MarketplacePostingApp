@@ -28,7 +28,7 @@ node --conditions=react-server --import tsx scripts/ebay-image-verification.ts \
 
 The owner uses the [existing private terminal handoff](local-session-handoff.md) for the secure loopback session cookie and confirms the exact bundle with `approve:<bundle SHA-256>` at the second hidden prompt. No cookie, code, or token goes into arguments, shell history or output. Genuine signed session checks are read-only. The existing verified seller and the exact base plus `sell.inventory` Sandbox grant must qualify without consent or identity calls. Before confirmation require at least 150 seconds of access lifetime and a live refresh expiry. No refresh is performed.
 
-The database verifier checks the selected local database and every ordered journal hash and timestamp for migrations 0000–0016. It never migrates or repairs. A later execution package must separately verify the target and catalog, and obtain explicit approval to apply 0016 only if it is the sole pending migration.
+The database verifier checks the selected local database and every ordered journal hash and timestamp for migrations 0000–0017. It never migrates or repairs. A later execution package must separately verify the target and catalog, and obtain explicit approval for each pending migration before applying it.
 
 ## Two HTTP slots, no recovery send
 

@@ -21,8 +21,8 @@ The [provider contract](../src/application/ebayExistingOffer.ts) requires a sing
 
 The separate `singleSellerOfferWorkflow` permits an explicit selection in place of a managed link **only for an independently pinned owner and one Sandbox seller**. The server supplies that pair before inspection. A different connection cannot choose the pin. This policy is never a fallback from the managed workflow.
 
-1. **Inspect** the one existing item at the saved draft’s server-derived SKU. An arbitrary item from the seller’s catalog cannot be selected. Require the exact title and one unit. A missing item stops the review. No previous test SKU or remote ID is imported.
-2. **Select** that exact candidate. **Confirm** exclusive use separately after reviewing the SKU, title, quantity, US fixed-price format and risk of a duplicate or leftover draft. The [offline panel](../src/features/ebay/SingleSellerReview.tsx) exercises these prompts in component tests only. The [server review](../src/application/ebaySingleSellerReview.ts) issues separate, short-lived, one-use tickets for these steps. It keeps at most 32 outstanding reviews per instance. A ticket cannot bypass the owner, session, listing or deadline checks. Neither the item body nor a caller-supplied SKU is accepted.
+1. **Inspect** the pinned seller’s simulated inventory. The server suggests unused items that match the saved title exactly and pass the strict one-unit shipping check. A title can describe several items. Nothing is selected automatically, even if there is only one match. No previous test SKU or remote ID is imported.
+2. **Select** one item by checking its displayed SKU against your inventory. **Confirm** exclusive use separately after reviewing the SKU, title, quantity, US fixed-price format and risk of a duplicate or leftover draft. The [offline panel](../src/features/ebay/SingleSellerReview.tsx) exercises these prompts in component tests only. The [server review](../src/application/ebaySingleSellerReview.ts) issues separate, short-lived, one-use tickets for these steps. It keeps at most 32 outstanding reviews per instance. A ticket cannot bypass the owner, session, listing or deadline checks. Neither the item body nor a caller-supplied SKU is accepted.
 3. **Recheck** seller readiness, the full strictly validated item including any optional allocation and locale, the unfiltered empty offer collection and explicit absence of groups and listings. Unknown coverage stops. The fake supplies normalized relationship evidence. Missing fields in a real item response would not establish that evidence. Commit the creation intent and check current authorization under lock before one offer POST.
 4. **Recover** only from a clean saved ID, using a new review and one exact unpublished read. The single-seller intent binds the planned item and offer to a distinct policy tag, owner, seller and listing. Its tag cannot be a managed revision. Neither policy can resume the other’s creation. The saved ID allows no inventory operation.
 
@@ -55,6 +55,14 @@ Run the focused tests in the [isolated test environment](../README.md#validation
 npm test -- src/application/ebayExistingOffer.test.ts src/test/offerProbe.test.ts src/features/ebay/SingleSellerReview.test.tsx
 npm run test:integration -- src/infrastructure/repositories/ebayExistingOffer.integration.test.ts
 ```
+
+## Choosing an existing item
+
+The fake provider returns one complete inventory snapshot for the pinned seller. The internal response has a 64 KiB limit and at most 50 records. Reject duplicate keys, SKU aliases that differ only in case, unexpected page fields, wrong sellers and inconsistent totals. This deliberately small test contract makes no assumption about real pagination. Empty or failed searches cannot switch to the older simulation that checks only the app-generated SKU.
+
+The panel receives the title, expiry, one review ticket and only the matching SKUs with random choice IDs. It cannot supply an item, SKU or seller. Each selection consumes the entire list. The confirmation keeps the original deadline and requires the same signed session, draft version and seller history. Before creation the server reads that exact SKU again and compares the complete validated observation. A changed item stops the attempt. Recovery uses the saved SKU and offer ID even after a restart and never searches again.
+
+[Migration 0017](../drizzle/0017_selected_inventory_sku.sql) keeps the original resource and action history. Only the single-seller offer sequence can bind an existing seller SKU. Accept 1–50 ASCII letters, digits, underscores or hyphens starting with a letter or digit. Preserve spelling and reserve the entire `mpa-ebay-` prefix for the exact app SKU derived for that draft. Under the seller lock, refuse case aliases and a second binding for the same draft. No data rewrite, new table or development migration is needed to run the disposable tests.
 
 ## Multiple items for one seller (offline)
 

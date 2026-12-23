@@ -14,7 +14,7 @@ env -i HOME="$HOME" PATH="$PATH" node --import tsx scripts/rehearse-recovery.ts
 
 At the current baseline a pass exits 0 and reports all of the following.
 
-- The ordered hashes and timestamps match all 17 committed migrations on both copies. Seven normal-media guard names are present and enabled.
+- The ordered hashes and timestamps match all 18 committed migrations on both copies. Seven normal-media guard names are present and enabled.
 - The same listing, destinations and one OfferUp note survive. A generated PNG stored separately in memory matches the restored path, media type, length and independent SHA-256 digest. Its retention deadline is unchanged. A second owner cannot read the listing through the application repository.
 - One attempted Reverb creation still has no confirmed external ID. It needs reconciliation. The future cleanup deadline is unchanged.
 - A test credential generated for this process can be read through the restored connection metadata using a separately held temporary key and the correct owner and environment. The other owner cannot see the connection or photo.

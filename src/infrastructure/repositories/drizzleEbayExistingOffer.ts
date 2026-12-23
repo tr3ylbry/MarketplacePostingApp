@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { EBAY_SCOPES, sameEbayScopes } from "../../application/ebayConnection";
-import { noOfferMedia, savedOfferId, type OfferActor, type OfferSnapshot, type Guard, type OfferStore } from "../../application/ebayExistingOffer";
+import { planForSku, noOfferMedia, savedOfferId, type OfferActor, type OfferSnapshot, type ItemLookup, type Guard, type OfferStore } from "../../application/ebayExistingOffer";
 import { inventoryDigest, inventoryHash, inventoryId } from "../../application/ebayInventoryPersistence";
 import { planUnpublishedOffer } from "../../application/ebayUnpublishedOffer";
 import { ownerIdSchema } from "../../application/owner";
@@ -49,7 +49,7 @@ export class DrizzleExistingOfferStore implements OfferStore {
     return Number(result.rows[0].ms);
   }
 
-  async snapshot(actor: OfferActor, listingId: string, guard?: Guard, policy: "managed" | "exclusive" = "managed"): Promise<OfferSnapshot> {
+  async snapshot(actor: OfferActor, listingId: string, guard?: Guard, policy: "managed" | "exclusive" = "managed", selection?: ItemLookup): Promise<OfferSnapshot> {
     const owner = ownerIdSchema.parse(actor.owner), session = inventoryId.parse(actor.sessionId);
     inventoryId.parse(listingId);
     return this.db.transaction(async tx => {
@@ -59,9 +59,11 @@ export class DrizzleExistingOfferStore implements OfferStore {
         .where(sql`id=${listingId} AND owner_id=${owner} AND status='draft' AND 'ebay'=ANY(selected_platforms)`).for("update");
       if (!listing || (await tx.execute(sql`SELECT 1 FROM marketplace_listings
           WHERE listing_id=${listingId} AND marketplace='ebay' LIMIT 1`)).rowCount) throw Error();
-      const plan = planUnpublishedOffer({ id: listingId, title: listing.title, status: "draft",
+      const derived = planUnpublishedOffer({ id: listingId, title: listing.title, status: "draft",
         updatedAt: new Date(listing.updatedAt).toISOString(), marketplaceListings: [] });
-      if (plan.issue !== null) throw Error();
+      if (derived.issue !== null || (selection && policy !== "exclusive")) throw Error();
+      const selectedSku = selection && "sku" in selection ? selection.sku : undefined;
+      const lookup = selectedSku ?? derived.item.sku;
 
       const [c] = await tx.select({ id: ebayConnections.id, version: ebayConnections.version,
         seller: ebayConnections.sellerId, scopes: ebayConnections.scopes,
@@ -70,22 +72,25 @@ export class DrizzleExistingOfferStore implements OfferStore {
           AND config_hash=${this.configHash} AND lease_token IS NULL AND lease_until IS NULL`).for("update");
       if (!c || !sameEbayScopes(c.scopes, scopes)) throw Error();
       const seller = inventoryHash.parse(c.seller);
-      const binding = { ownerId: owner, listingId, listingVersion: plan.listingVersion,
+      const binding = { ownerId: owner, listingId, listingVersion: derived.listingVersion,
         environment: "sandbox" as const, sellerKey: seller, connectionId: c.id,
         connectionVersion: c.version, configHash: this.configHash, grantHash: c.grant };
 
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended('inventory:sandbox:' || ${seller},0))`);
       // A detached listing or seller change cannot clear earlier history.
       const resources = await tx.select().from(ebayInventoryResources)
-        .where(sql`(seller_key=${seller} AND (sku=${plan.item.sku} OR (${policy === 'managed'} AND hold='seller')))
+        .where(sql`(seller_key=${seller} AND (lower(sku COLLATE "C")=lower(${lookup}::text COLLATE "C") OR (${policy === 'managed'} AND hold='seller')))
           OR (owner_id=${owner} AND historical_listing_id=${listingId})`).limit(2).for("update");
       const resource = resources[0];
+      // Recovery follows the immutable saved resource, never today's search.
+      const plan = policy === "exclusive"
+        ? planForSku(derived, selectedSku ?? resource?.sku ?? derived.item.sku) : derived;
       let savedId: string | null = null, intent: string | null = null;
       let legacyParent = false;
       let lease = Infinity;
       if (resource) {
         if (resources.length !== 1 || resource.ownerId !== owner || resource.sellerKey !== seller ||
-            resource.currentListingId !== listingId || resource.currentConnectionId !== c.id ||
+            resource.historicalListingId !== listingId || resource.currentListingId !== listingId || resource.currentConnectionId !== c.id ||
             resource.sku !== plan.item.sku || resource.retiredAt) throw Error();
         const history = await tx.select().from(ebayInventoryAttempts)
           .where(sql`resource_id=${resource.id}`).orderBy(ebayInventoryAttempts.ordinal).limit(3).for("update");
@@ -130,6 +135,16 @@ export class DrizzleExistingOfferStore implements OfferStore {
         // can never qualify a later creation.
         if (legacyParent) predecessors = null;
       }
+      // Filter suggestions under the same lock as the history check. A later
+      // reservation still has to pass the current snapshot and SQL trigger.
+      const unavailable: string[] = [];
+      if (selection && "candidates" in selection) {
+        if (!selection.candidates.length || selection.candidates.length > 50) throw Error();
+        const keys = selection.candidates.map(sku => sql`${sku.toLowerCase()}`);
+        const used = await tx.select({ sku: ebayInventoryResources.sku }).from(ebayInventoryResources)
+          .where(sql`seller_key=${seller} AND lower(sku COLLATE "C") IN (${sql.join(keys, sql`, `)})`);
+        unavailable.push(...used.map(row => row.sku.toLowerCase()));
+      }
       const locked = await tx.execute(sql`SELECT 1 FROM sessions WHERE user_id=${owner} AND id=${session} FOR SHARE`);
       if (locked.rowCount !== 1) throw Error();
       const clock = (await tx.execute(sql`SELECT floor(extract(epoch FROM clock_timestamp())*1000) AS now,
@@ -138,7 +153,7 @@ export class DrizzleExistingOfferStore implements OfferStore {
         WHERE s.user_id=${owner} AND s.id=${session}`)).rows[0];
       const now = Number(clock.now), until = Math.min(Number(clock.until), lease);
       if (!Number.isFinite(now) || !Number.isFinite(until) || now >= until) throw Error();
-      return { plan, binding, savedId, intent, now, until, predecessors };
+      return { plan, binding, unavailable, savedId, intent, now, until, predecessors };
     });
   }
 }

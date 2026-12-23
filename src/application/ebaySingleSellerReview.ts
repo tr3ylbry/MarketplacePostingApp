@@ -9,12 +9,14 @@ type Approval = NonNullable<Awaited<ReturnType<Workflow["select"]>>>;
 type Outcome = Awaited<ReturnType<Workflow["confirm"]>>["state"];
 type Card = { ticket: string; title: string; sku: string; expiresAt: string };
 export type SellerStep =
+  | (Extract<Candidate, { action: "choose" }> & { ticket: string })
   | (Card & { action: "select" | "verify" })
   | (Card & { action: "create"; confirmation: string })
   | { action: "done"; outcome: Outcome | "cancelled" };
 
 const command = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("inspect") }),
+  z.strictObject({ action: z.literal("choose"), ticket: z.uuid(), option: z.uuid() }),
   z.strictObject({ action: z.enum(["select", "verify", "cancel"]), ticket: z.uuid() }),
   z.strictObject({ action: z.literal("create"), ticket: z.uuid(), exclusive: z.literal(true) }),
 ]);
@@ -30,8 +32,9 @@ export function singleSellerReview(workflow: Workflow) {
   function show(listingId: string, review: Candidate | Approval | null): SellerStep {
     if (!review || pending.size >= limit || Date.now() >= Date.parse(review.expiresAt)) return done("blocked");
     const ticket = randomUUID();
-    const card = { ticket, title: review.title, sku: review.sku, expiresAt: review.expiresAt };
     pending.set(ticket, { listingId, review });
+    if (review.action === "choose") return { ...review, ticket };
+    const card = { ticket, title: review.title, sku: review.sku, expiresAt: review.expiresAt };
     if (review.action === "create") return { ...card, action: "create", confirmation: review.confirmation };
     return { ...card, action: review.action };
   }
@@ -53,6 +56,10 @@ export function singleSellerReview(workflow: Workflow) {
     if (request.action === "cancel") return done("cancelled");
     const { review } = entry;
     if (request.action !== review.action) return done("blocked");
+    if (review.action === "choose") {
+      if (request.action !== "choose") return done("blocked");
+      return show(listingId, await workflow.select(review, request.option));
+    }
     if (review.action === "select") return show(listingId, await workflow.select(review));
     return done((await workflow.confirm(review)).state);
   };

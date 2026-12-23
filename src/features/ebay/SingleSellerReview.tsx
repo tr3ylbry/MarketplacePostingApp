@@ -17,6 +17,7 @@ export function SingleSellerReview({ runAction }: {
 }) {
   const [step, setStep] = useState<SellerStep>();
   const [exclusive, setExclusive] = useState(false);
+  const [option, setOption] = useState("");
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
   async function submit(command: SellerCommand) {
@@ -36,18 +37,27 @@ export function SingleSellerReview({ runAction }: {
     </button>}
     {step && step.action !== "done" && <>
       <h3>{step.title}</h3>
-      <p>SKU {step.sku} · 1 unit · US fixed price · no price or photos supplied</p>
+      {step.action === "choose" ? <fieldset disabled={busy}>
+        <legend>Choose one existing item with this exact title and one available unit</legend>
+        <p>Check the SKU against your inventory. A matching title alone cannot identify the item.</p>
+        {step.options.map(item => <label key={item.id}>
+          <input type="radio" name="existing-item" checked={option === item.id} onChange={() => setOption(item.id)} />
+          SKU <bdi>{item.sku}</bdi>
+        </label>)}
+      </fieldset> : <p>SKU {step.sku} · 1 unit · US fixed price · no price or photos supplied</p>}
       <p>Review expires at <time dateTime={step.expiresAt}>{step.expiresAt}</time>.</p>
       {step.action === "create" && <label>
         <input type="checkbox" checked={exclusive} disabled={busy} onChange={e => setExclusive(e.target.checked)} />
         {step.confirmation}
       </label>}
-      <button type="button" disabled={busy || (step.action === "create" && !exclusive)}
+      {step.action === "choose" ? <button type="button" disabled={busy || !option}
+        onClick={() => submit({ action: "choose", ticket: step.ticket, option })}>Review selected item</button>
+        : <button type="button" disabled={busy || (step.action === "create" && !exclusive)}
         onClick={() => submit(step.action === "create" ? { action: "create", ticket: step.ticket, exclusive: true }
           : { action: step.action, ticket: step.ticket })}>
         {step.action === "select" ? "Select this existing item" :
           step.action === "create" ? "Simulate creating one unpublished offer" : "Verify only the saved offer"}
-      </button>
+      </button>}
       <button type="button" disabled={busy} onClick={() => submit({ action: "cancel", ticket: step.ticket })}>Cancel</button>
     </>}
   </section>;

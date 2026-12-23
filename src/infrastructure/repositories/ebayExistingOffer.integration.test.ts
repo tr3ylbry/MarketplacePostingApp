@@ -720,3 +720,159 @@ it("refuses a different owner after the original seller connection is removed", 
   expect(next.exclusive.createUnpublished).not.toHaveBeenCalled();
   expect(await existingOfferHistory(next.db, next.owner, first.listing.id)).toBe("none");
 });
+
+async function inventoryReview() {
+  const f = await exclusiveFixture();
+  const items = ["Blue_001", "Blue_002"].map(sku => ({ ...f.item, sku }));
+  const offers = new Map<string, string>();
+  const provider = {
+    ...f.exclusive,
+    listInventory: vi.fn(async () => json({ sellerKey: f.seller, total: items.length, items })),
+    readItem: vi.fn(async (_binding: unknown, sku: string) => json(items.find(item => item.sku === sku))),
+    createUnpublished: vi.fn(async (_binding: unknown, offer: { sku: string }) => {
+      const offerId = String(offers.size + 100);
+      offers.set(offerId, offer.sku);
+      return json({ offerId }, 201);
+    }),
+    readOffer: vi.fn(async (_binding: unknown, id: string) => json({ ...f.offer, offerId: id, sku: offers.get(id) })),
+  };
+  const start = () => singleSellerOfferWorkflow(new DrizzleExistingOfferStore(f.db, config), provider, f.session, f.pin);
+  const flow = start();
+  async function choose(id = f.listing.id) {
+    const list = await flow.inspect(id);
+    if (list?.action !== "choose") throw Error("Expected item choices");
+    return list;
+  }
+  return { ...f, items, provider, start, flow, choose };
+}
+
+describe("selecting inventory by server-issued options", () => {
+  it("creates only for the chosen SKU, recovers by ID after restart, then permits a different item", async () => {
+    const f = await inventoryReview();
+    const run = singleSellerReview(f.flow);
+    const id = f.listing.id;
+    const list = await run(id, { action: "inspect" });
+    if (list.action !== "choose") throw Error();
+    expect(list.options.map(o => o.sku)).toEqual(["Blue_001", "Blue_002"]);
+    expect(JSON.stringify(list)).not.toContain(f.seller);
+    const choose = { action: "choose", ticket: list.ticket, option: list.options[1].id };
+    expect(await run(id, { ...choose, sku: "Blue_001" })).toMatchObject({ outcome: "blocked" });
+    const review = await run(id, choose);
+    if (review.action !== "create") throw Error();
+    expect(review.sku).toBe("Blue_002");
+    expect(await run(id, choose)).toMatchObject({ outcome: "blocked" });
+    expect(f.provider.createUnpublished).not.toHaveBeenCalled();
+    const confirm = { action: "create", ticket: review.ticket, exclusive: true };
+    expect(await run(id, confirm)).toMatchObject({ outcome: "reference-saved" });
+    expect(await run(id, confirm)).toMatchObject({ outcome: "blocked" });
+    expect(f.provider.readItem).toHaveBeenCalledWith(expect.anything(), "Blue_002", expect.any(AbortSignal));
+    expect(f.provider.inspectCompetition).toHaveBeenCalledWith(expect.anything(), "Blue_002", expect.any(AbortSignal));
+    expect(f.provider.createUnpublished).toHaveBeenCalledWith(expect.anything(),
+      { ...f.payload, sku: "Blue_002" }, expect.any(AbortSignal));
+
+    const next = await f.listings.create(f.owner, listingFixture());
+    expect(await f.flow.inspect(next.id)).toBeNull();
+    await f.login();
+    const restarted = f.start();
+    await verifyReference({ flow: restarted, inspect: () => restarted.inspect(id) });
+    expect(f.provider.listInventory).toHaveBeenCalledTimes(1);
+    expect(f.provider.readOffer).toHaveBeenCalledWith(expect.anything(), "100", expect.any(AbortSignal));
+    expect(await existingOfferHistory(f.db, f.owner, id)).toBe("observed");
+    const second = await f.choose(next.id);
+    expect(second.options.map(o => o.sku)).toEqual(["Blue_001"]);
+    const selected = await f.flow.select(second, second.options[0].id);
+    expect((await f.flow.confirm(selected!)).state).toBe("reference-saved");
+    await verifyReference({ flow: f.flow, inspect: () => f.flow.inspect(next.id) });
+    expect(f.provider.createUnpublished).toHaveBeenCalledTimes(2);
+    const { rows } = await f.pool.query("SELECT sku,hold FROM ebay_inventory_resources WHERE owner_id=$1 ORDER BY sku",[f.owner]);
+    expect(rows).toEqual(f.items.map(({ sku }) => ({ sku, hold: "seller" })));
+  });
+
+  it("blocks forged and cross-list options, stale sessions and replay of any sibling", async () => {
+    const f = await inventoryReview();
+    const one = await f.choose(), two = await f.choose();
+    expect(await f.flow.select({ ...one }, one.options[0].id)).toBeNull();
+    expect(await f.flow.select(one, two.options[1].id)).toBeNull();
+    expect(await f.flow.select(one, one.options[0].id)).toBeNull();
+    await f.login();
+    expect(await f.flow.select(two, two.options[0].id)).toBeNull();
+    const three = await f.choose();
+    await f.login(true);
+    expect(await f.flow.select(three, three.options[0].id)).toBeNull();
+    expect(f.provider.readItem).not.toHaveBeenCalled();
+    expect(f.provider.createUnpublished).not.toHaveBeenCalled();
+  });
+
+  it("never falls back on an empty, failed or incomplete inventory response", async () => {
+    const f = await inventoryReview();
+    for (const reply of [json({ sellerKey: f.seller, total: 0, items: [] }), json({}, 404),
+      json({ sellerKey: f.seller, total: 3, items: f.items })]) {
+      f.provider.listInventory.mockResolvedValueOnce(reply);
+      expect(await f.flow.inspect(f.listing.id)).toBeNull();
+    }
+    expect(f.provider.readItem).not.toHaveBeenCalled();
+    expect(f.provider.createUnpublished).not.toHaveBeenCalled();
+  });
+
+  it.each(["sku", "locale", "quantity"])("refuses a changed %s before creating an offer", async change => {
+    const f = await inventoryReview();
+    const list = await f.choose();
+    const review = await f.flow.select(list, list.options[0].id);
+    const item = f.items[0];
+    f.provider.readItem.mockResolvedValueOnce(json(change === "sku" ? f.items[1] : change === "locale" ?
+      { ...item, locale: "en-US" } : { ...item, availability: { shipToLocationAvailability: { quantity: 2 } } }));
+    expect((await f.flow.confirm(review!)).state).toBe("needs-review");
+    expect(f.provider.createUnpublished).not.toHaveBeenCalled();
+    expect(await f.flow.inspect(f.listing.id)).toBeNull();
+  });
+
+  it("keeps the seller on hold when the recorded offer now points at the other item", async () => {
+    const f = await inventoryReview();
+    const list = await f.choose();
+    const review = await f.flow.select(list, list.options[0].id);
+    expect((await f.flow.confirm(review!)).state).toBe("reference-saved");
+    const read = await f.flow.inspect(f.listing.id);
+    if (read?.action !== "verify") throw Error();
+    f.provider.readOffer.mockResolvedValueOnce(json({ ...f.offer, offerId: "100", sku: "Blue_002" }));
+    expect((await f.flow.confirm(read)).state).toBe("needs-review");
+    const other = await f.listings.create(f.owner, listingFixture());
+    expect(await f.flow.inspect(other.id)).toBeNull();
+    expect(f.provider.createUnpublished).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows at most one draft to consume a shared SKU in competing reviews", async () => {
+    const f = await inventoryReview();
+    const other = await f.listings.create(f.owner, listingFixture());
+    const reviews = await Promise.all([f.listing.id, other.id].map(async id => {
+      const list = await f.choose(id);
+      return f.flow.select(list, list.options[0].id);
+    }));
+    const results = await Promise.all(reviews.map(review => f.flow.confirm(review!)));
+    expect(results.map(r => r.state).sort()).toEqual(["blocked", "reference-saved"]);
+    expect(f.provider.createUnpublished).toHaveBeenCalledTimes(1);
+  });
+});
+
+it("rolls back direct claims for a case alias or a second SKU on the same draft under the seller lock", async () => {
+  const f = await inventoryReview();
+  const actor = (await f.session())!;
+  const { binding } = await f.store.snapshot(actor, f.listing.id, undefined, "exclusive");
+  const list = await f.choose();
+  const review = await f.flow.select(list, list.options[0].id);
+  expect((await f.flow.confirm(review!)).state).toBe("reference-saved");
+  await verifyReference({ flow: f.flow, inspect: () => f.flow.inspect(f.listing.id) });
+  const other = await f.listings.create(f.owner, listingFixture());
+  const next = await f.store.snapshot(actor, other.id, undefined, "exclusive");
+  const claim = (draft: typeof binding, sku: string) => f.store.inventory.claimOffer({
+    ownerId: actor.owner, sessionId: actor.sessionId, listingId: draft.listingId,
+    listingVersion: draft.listingVersion, connectionId: draft.connectionId,
+    connectionVersion: draft.connectionVersion, grantHash: draft.grantHash, configHash: draft.configHash,
+    operation: "initial-stage", actionHash: inventoryDigest(randomUUID()),
+  }, 1, sku);
+  await expect(claim(next.binding, "BLUE_001")).rejects.toThrow();
+  await expect(claim(binding, "Blue_002")).rejects.toThrow();
+  await expect(claim(next.binding, ebaySku(f.listing.id))).rejects.toThrow();
+  const history = await f.pool.query("SELECT sku FROM ebay_inventory_resources WHERE owner_id=$1", [f.owner]);
+  expect(history.rows).toEqual([{ sku: "Blue_001" }]);
+  await expect(claim(next.binding, "Blue_002")).resolves.toMatchObject({ revision: 0 });
+});

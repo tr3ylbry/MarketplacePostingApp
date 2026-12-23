@@ -8,17 +8,19 @@ import type { InventoryBinding } from "./ebayInventoryDecisions";
 
 export type OfferPlan = Extract<ReturnType<typeof planUnpublishedOffer>, { issue: null }>;
 export type OfferActor = { owner: string; sessionId: string };
+export type ItemLookup = { sku: string } | { candidates: readonly string[] };
 export type OfferSnapshot = {
+  unavailable: string[];
   binding: InventoryBinding; plan: OfferPlan; now: number; until: number;
   savedId: string | null; intent: string | null; predecessors: number | null;
 };
 
 export type Guard = { claim: InventoryClaim; phase: "preparing" | "fenced" | "verified"; digest: string };
 export interface OfferStore {
-  snapshot(actor: OfferActor, listingId: string, guard?: Guard, policy?: "exclusive" | "managed"): Promise<OfferSnapshot>;
+  snapshot(actor: OfferActor, listingId: string, guard?: Guard, policy?: "exclusive" | "managed", lookup?: ItemLookup): Promise<OfferSnapshot>;
   time(): Promise<number>;
   inventory: {
-    claimOffer(input: InventoryClaimInput, count: number): Promise<InventoryClaim>;
+    claimOffer(input: InventoryClaimInput, count: number, sku?: string): Promise<InventoryClaim>;
     claim(input: InventoryClaimInput): Promise<InventoryClaim>;
     recordIntent(claim: InventoryClaim, intent: InventoryIntent, context: InventoryClaimInput): Promise<InventoryClaim>;
     acknowledge(claim: InventoryClaim, record: InventoryEvidence): Promise<{ late: boolean; revision: number }>;
@@ -70,16 +72,47 @@ export function checkPrograms(reply: OfferReply) {
   if (!data.success) throw Error();
 }
 
-export function checkExistingItem(plan: OfferPlan, reply: OfferReply) {
-  const item = z.strictObject({
+// Conservative local subset. Preserve case and never borrow another draft's
+// generated namespace. No trimming, decoding or path interpretation.
+export function selectableSku(sku: string, derived: string) {
+  return typeof sku === "string" && (sku === derived || (/^[A-Za-z0-9][A-Za-z0-9_-]{0,49}$/.test(sku) && !/^mpa-ebay-/i.test(sku)));
+}
+
+export function planForSku(plan: OfferPlan, sku: string): OfferPlan {
+  if (!selectableSku(sku, plan.item.sku)) throw Error();
+  return { ...plan, item: { ...plan.item, sku }, offer: { ...plan.offer, sku } };
+}
+
+function exactItem(plan: OfferPlan) {
+  return z.strictObject({
     sku: z.literal(plan.item.sku), locale: z.enum(["en-US", "en_US"]).optional(),
     product: z.strictObject({ title: z.literal(plan.item.fields.product.title) }),
     availability: z.strictObject({ shipToLocationAvailability: singleUnitShipping }),
     ...clean,
-  }).parse(body(reply, 200));
+  });
+}
+
+export function checkExistingItem(plan: OfferPlan, reply: OfferReply) {
+  const item = exactItem(plan).parse(body(reply, 200));
   // Compare only the strictly parsed fields, including optional allocation
   // and locale. This is an observation, never a provider revision or link.
   return inventoryDigest(JSON.stringify(item));
+}
+
+// A bounded internal simulation contract, not a claim about eBay pagination.
+// Never return unrelated inventory, partial pages or ambiguous SKU aliases.
+export function matchingItems(plan: OfferPlan, seller: string, reply: OfferReply) {
+  const page = z.strictObject({
+    sellerKey: z.literal(seller), total: z.int().min(0).max(50),
+    items: z.array(z.looseObject({ sku: z.string().min(1).max(50) })).max(50),
+  }).parse(body(reply, 200));
+  const keys = page.items.map(item => item.sku.toLowerCase());
+  if (page.total !== keys.length || new Set(keys).size !== keys.length) throw Error();
+  return page.items.flatMap(item => {
+    if (!selectableSku(item.sku, plan.item.sku)) return [];
+    const match = exactItem(planForSku(plan, item.sku)).safeParse(item);
+    return match.success ? [{ sku: item.sku, digest: inventoryDigest(JSON.stringify(match.data)) }] : [];
+  });
 }
 
 // Only explicit, complete emptiness. No inference from a 404 or filtered page.
@@ -106,6 +139,9 @@ export interface ExistingItemOffers {
 // A distinct, non-atomic policy. No inventory writer, caller-selected SKU,
 // managed link, or general-purpose offer writer is part of this boundary.
 export interface SingleSellerOffers extends Pick<ExistingItemOffers, "registration" | "programs" | "readItem" | "readOffer"> {
+  // The original derived-SKU simulation has no catalog. If supplied, any
+  // failed or empty inventory read stops instead of trying a guessed SKU.
+  listInventory?(binding: Readonly<InventoryBinding>, signal: AbortSignal): Promise<OfferReply>;
   inspectCompetition(binding: Readonly<InventoryBinding>, sku: string, signal: AbortSignal): Promise<{
     offers: OfferReply;
     groups: "none" | "present" | "unknown";
