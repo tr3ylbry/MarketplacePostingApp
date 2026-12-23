@@ -28,7 +28,7 @@ export function EbaySellerReadiness({ listingId, version, connected, authorized 
       <dl><dt>Local review preparation</dt><dd>Available without eBay writes; this report does not establish full seller readiness.</dd>
         <dt>Seller registration</dt><dd>{report.registrationComplete ? "Completed" : "Incomplete — finish seller registration on eBay."}</dd>
         <dt>Inventory staging</dt><dd>Not implemented. Inventory read access succeeded; write eligibility remains unverified.</dd>
-        <dt>Unpublished offers</dt><dd>Not implemented. A sparse unpublished offer does not necessarily require complete policies or a location.</dd>
+        <dt>Unpublished offers</dt><dd>Creation is disabled. A sparse unpublished offer does not necessarily require complete policies or a location. An inventory read cannot establish permission to create one.</dd>
         <dt>Future publishing</dt><dd>Unavailable. Seller registration, enrollment, policies, category applicability, shipping and a suitable location must all be verified later.</dd>
         <dt>Business-policy enrollment</dt><dd>{report.businessPoliciesEnrolled ? "Enrolled" : "Not enrolled — manage business policies directly on eBay when needed."}</dd>
       </dl>

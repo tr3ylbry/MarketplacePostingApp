@@ -1,0 +1,100 @@
+import { z } from "zod";
+import { parseCaptureJson } from "./ebayCaptureReport";
+import { inventoryDigest, inventoryHash, inventoryId, type InventoryClaim, type InventoryClaimInput, type InventoryIntent, type InventoryEvidence } from "./ebayInventoryPersistence";
+import { matchesUnpublishedOffer } from "./ebayOfferReadback";
+import { singleUnitShipping } from "./ebaySingleUnitShipping";
+import type { planUnpublishedOffer } from "./ebayUnpublishedOffer";
+import type { InventoryBinding } from "./ebayInventoryDecisions";
+
+export type OfferPlan = Extract<ReturnType<typeof planUnpublishedOffer>, { issue: null }>;
+export type OfferActor = { owner: string; sessionId: string };
+export type OfferSnapshot = {
+  binding: InventoryBinding; plan: OfferPlan; now: number; until: number;
+  savedId: string | null; intent: string | null;
+};
+
+export type Guard = { claim: InventoryClaim; phase: "preparing" | "fenced" | "verified"; digest: string };
+export interface OfferStore {
+  snapshot(actor: OfferActor, listingId: string, guard?: Guard): Promise<OfferSnapshot>;
+  time(): Promise<number>;
+  inventory: {
+    claim(input: InventoryClaimInput): Promise<InventoryClaim>;
+    recordIntent(claim: InventoryClaim, intent: InventoryIntent, context: InventoryClaimInput): Promise<InventoryClaim>;
+    acknowledge(claim: InventoryClaim, record: InventoryEvidence): Promise<{ late: boolean; revision: number }>;
+  };
+}
+
+// Distinguish the one offer POST from any item or media operation. The digest
+// includes the independently linked item's revision, not just the proposed SKU.
+export const noOfferMedia = inventoryDigest("existing-item-offer-v1:no-media");
+export function offerDigest(plan: OfferPlan, revision: string) {
+  return inventoryDigest(JSON.stringify(["existing-item-offer-v1", plan.item, plan.offer, revision]));
+}
+
+export type OfferReply = { status: number; mime: string; bytes: Uint8Array };
+const reference = z.string().regex(/^[1-9][0-9]{0,31}$/);
+export const savedOfferId = (id: unknown) => reference.parse(id);
+const clean = { warnings: z.tuple([]).optional() };
+const created = z.strictObject({ offerId: reference, ...clean });
+const empty = z.strictObject({ total: z.literal(0), offers: z.tuple([]), ...clean });
+const link = z.strictObject({
+  sellerKey: inventoryHash, sku: inventoryId, listingId: inventoryId,
+  ownerId: inventoryId, revision: inventoryHash,
+});
+
+export function linkedRevision(snapshot: OfferSnapshot, evidence: unknown) {
+  const pin = link.parse(evidence);
+  const { binding, plan } = snapshot;
+  if (pin.sellerKey !== binding.sellerKey || pin.ownerId !== binding.ownerId ||
+      pin.listingId !== binding.listingId || pin.sku !== plan.item.sku) throw Error();
+  return pin.revision;
+}
+
+function body(reply: OfferReply, status: number) {
+  if (reply.status !== status || !/^application\/json(?:;\s*charset=utf-8)?$/i.test(reply.mime) ||
+      !(reply.bytes instanceof Uint8Array) || reply.bytes.length > 65_536) throw Error();
+  return parseCaptureJson(reply.bytes, "safe-integers");
+}
+
+export function checkRegistration(reply: OfferReply) {
+  z.strictObject({ ...clean, sellerRegistrationCompleted: z.literal(true),
+    sellingLimit: z.strictObject({ quantity: z.int().positive() }).optional(),
+  }).parse(body(reply, 200));
+}
+
+export function checkPrograms(reply: OfferReply) {
+  const data = z.strictObject({ ...clean, programs: z.tuple([
+    z.strictObject({ programType: z.literal("SELLING_POLICY_MANAGEMENT") }),
+  ]) }).safeParse(body(reply, 200));
+  if (!data.success) throw Error();
+}
+
+export function checkExistingItem(plan: OfferPlan, reply: OfferReply) {
+  z.strictObject({
+    sku: z.literal(plan.item.sku), locale: z.enum(["en-US", "en_US"]).optional(),
+    product: z.strictObject({ title: z.literal(plan.item.fields.product.title) }),
+    availability: z.strictObject({ shipToLocationAvailability: singleUnitShipping }),
+    ...clean,
+  }).parse(body(reply, 200));
+}
+
+// Only explicit, complete emptiness. No inference from a 404 or filtered page.
+export function checkNoOffers(reply: OfferReply) { empty.parse(body(reply, 200)); }
+export function createdReference(reply: OfferReply) { return created.parse(body(reply, 201)).offerId; }
+export function verifySavedOffer(plan: OfferPlan, id: string, reply: OfferReply) {
+  return matchesUnpublishedOffer(plan, savedOfferId(id), body(reply, 200));
+}
+
+// Server-side boundary only. No ordinary eBay adapter satisfies this contract.
+// The issuer must independently bind a managed item before review. Its atomic
+// operation must also enforce unchanged item, no group/listing and no offers.
+// A GET followed by an unconditional POST cannot implement this operation.
+export interface ExistingItemOffers {
+  managedLink(binding: Readonly<InventoryBinding>): Promise<unknown>;
+  registration(binding: Readonly<InventoryBinding>, signal: AbortSignal): Promise<OfferReply>;
+  programs(binding: Readonly<InventoryBinding>, signal: AbortSignal): Promise<OfferReply>;
+  readItem(binding: Readonly<InventoryBinding>, sku: string, signal: AbortSignal): Promise<OfferReply>;
+  readAllOffers(binding: Readonly<InventoryBinding>, sku: string, signal: AbortSignal): Promise<OfferReply>;
+  createIfUnchanged(binding: Readonly<InventoryBinding>, revision: string, offer: OfferPlan["offer"], signal: AbortSignal): Promise<OfferReply>;
+  readOffer(binding: Readonly<InventoryBinding>, id: string, signal: AbortSignal): Promise<OfferReply>;
+}

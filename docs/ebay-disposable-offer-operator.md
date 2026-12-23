@@ -33,7 +33,7 @@ The owner separately confirms the item and offer steps after the first four chec
 
 ### Single-unit shipping check
 
-The [Inventory API v1.18.5 specification](https://developer.ebay.com/api-docs/master/sell/inventory/openapi/3/sell_inventory_v1_oas3.json) links the successful `getInventoryItem` response to `InventoryItemWithSkuLocaleGroupid`, `AvailabilityWithAll` and `ShipToLocationAvailabilityWithAll`. It describes the total quantity, allocation by offer format and distribution across inventory locations. This operator applies a narrower [readback rule](../scripts/offer-probe/shipping.ts) to this fixed-price test only.
+The [Inventory API v1.18.5 specification](https://developer.ebay.com/api-docs/master/sell/inventory/openapi/3/sell_inventory_v1_oas3.json) links the successful `getInventoryItem` response to `InventoryItemWithSkuLocaleGroupid`, `AvailabilityWithAll` and `ShipToLocationAvailabilityWithAll`. It describes the total quantity, allocation by offer format and distribution across inventory locations. This operator applies a narrower [readback rule](../src/application/ebaySingleUnitShipping.ts) to this fixed-price test only.
 
 | Field under `availability.shipToLocationAvailability` | Accepted evidence |
 | --- | --- |

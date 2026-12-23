@@ -37,6 +37,7 @@ test("preview a photo-free unpublished offer without connecting, writing or expo
   await page.getByRole("link", { name: "Prepare eBay review" }).click();
   const preview = page.getByRole("region", { name: "Unpublished offer preview" });
   await expect(preview.getByText(listing.title, { exact: true })).toBeVisible();
+  await expect(preview.getByText(/A matching SKU alone cannot link an existing item/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Load eBay categories" })).toBeDisabled();
   await preview.locator("summary").press("Enter");
   const sku = preview.getByText(/^mpa-ebay-[a-f0-9]{32}$/);

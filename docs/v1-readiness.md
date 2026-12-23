@@ -32,6 +32,8 @@ All previous attempts are spent. The test item and draft may remain. Keep the re
 
 The V1 application supports local eBay preparation. The simulator covers creation, recovery and guarded removal with fake records. Ordinary eBay writes still require a separate decision on [ownership and concurrent changes](ebay-inventory-lifecycle-design.md), durable recovery and deletion safety. Automatic eBay photos and live publication remain outside this release path.
 
+The [existing-item offer workflow](ebay-existing-item-offers.md) adds local history and tests the server-side creation and recovery rules with a conditional fake. The ordinary app has no marketplace sender for this workflow.
+
 ## Recovery rehearsal
 
 For a disposable rehearsal, use a fresh private PostgreSQL instance with no mounts from development. Use the locked migrations and synthetic identities only. Do not run the app, cleanup or an operator against the restored copy.

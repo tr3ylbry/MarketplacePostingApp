@@ -6,7 +6,7 @@ import { EBAY_SCOPES, sameEbayScopes, type EbayConfig } from "../../src/applicat
 import { planUnpublishedOffer } from "../../src/application/ebayUnpublishedOffer";
 import { inventoryDigest } from "../../src/application/ebayInventoryPersistence";
 import { matchesUnpublishedOffer } from "../../src/application/ebayOfferReadback";
-import { singleUnitShipping } from "./shipping";
+import { singleUnitShipping } from "../../src/application/ebaySingleUnitShipping";
 
 export const title = "TEST ONLY - Blue Practice Metronome";
 export const scopes = Object.freeze([...EBAY_SCOPES, EBAY_SCOPES[0] + "/sell.account.readonly", EBAY_SCOPES[0] + "/sell.inventory"]);
