@@ -6,8 +6,8 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { eq, inArray } from "drizzle-orm";
 import * as schema from "../db/schema";
 import { DrizzleEbayConnectionRepository } from "./drizzleEbayConnectionRepository";
-import { createEbayConnectionService } from "../../application/ebayConnectionService";
-import { EBAY_SCOPES, EbayError, type EbayGateway, type EbayTokens } from "../../application/ebayConnection";
+import { createEbayConnectionService, offerConnectionPin } from "../../application/ebayConnectionService";
+import { EBAY_SCOPES, EBAY_OFFER_SCOPES, EbayError, type EbayGateway, type EbayTokens } from "../../application/ebayConnection";
 import { EbayTokenCipher } from "../ebay/tokenCipher";
 import { testDatabaseUrl } from "../../test/testDatabase";
 const pool=new Pool({connectionString:testDatabaseUrl()}), db=drizzle(pool,{schema}), repo=new DrizzleEbayConnectionRepository(db);
@@ -181,4 +181,70 @@ it("a stale expired refresh lease cannot invalidate its replacement", async () =
   releaseSecond();
   expect(await second).toBe("replacement-access");
   expect((await service().status(owner)).state).toBe("connected");
+});
+
+describe("explicit existing-seller offer permissions", () => {
+  const approved = (pin: string) => createEbayConnectionService(repo, gateway, cipher, config, () => now, pin);
+  async function setup() {
+    await connect();
+    const original = (await repo.connection(owner))!;
+    const app = approved(offerConnectionPin(original));
+    gateway.exchange.mockClear();
+    gateway.identity.mockClear();
+    return { original, app };
+  }
+
+  it("requires a pinned connected seller and requests exactly the three permissions only after opt-in", async () => {
+    const { app } = await setup();
+    expect((await app.status(owner)).offerApprovalAvailable).toBe(true);
+    expect((await service().status(owner)).offerApprovalAvailable).toBe(false);
+    for (const disabled of [service(), approved("f".repeat(64))]) {
+      await expect(disabled.begin(owner, session, "existing-offers")).rejects.toMatchObject({ code: "conflict" });
+    }
+    await expect(app.begin(other, session, "existing-offers")).rejects.toThrow();
+    const url = new URL(await app.begin(owner, session, "existing-offers"));
+    expect(url.searchParams.get("scope")).toBe(EBAY_OFFER_SCOPES.join(" "));
+    const value = url.searchParams.get("state");
+    await expect(app.complete(owner, "other", value, "code")).rejects.toThrow();
+    expect(gateway.exchange).not.toHaveBeenCalled();
+    gateway.exchange.mockResolvedValueOnce({ ...issued(), scopes: [...EBAY_OFFER_SCOPES].reverse() });
+    expect(await app.complete(owner, session, value, "code")).toBe("connected");
+    await expect(app.complete(owner, session, value, "code")).rejects.toThrow();
+    expect(gateway.exchange).toHaveBeenCalledTimes(1);
+    expect(gateway.identity).toHaveBeenCalledTimes(1);
+    expect(await app.status(owner)).toMatchObject({ offerAuthorized: true, offerApprovalAvailable: false, readinessAuthorized: false });
+    await expect(app.begin(owner, session)).rejects.toThrow();
+    await expect(app.begin(owner, session, "readiness")).rejects.toThrow();
+    await expect(app.begin(owner, session, "media-discovery")).rejects.toThrow();
+    await expect(app.accessContext(owner)).rejects.toThrow();
+    await expect(app.accessContext(owner, "existing-offers")).rejects.toThrow();
+    now = new Date(now.getTime() + 200_000);
+    await expect(app.accessContext(owner, "readiness")).rejects.toThrow();
+    expect(gateway.refresh).not.toHaveBeenCalled();
+  });
+
+  it.each(["pin", "seller", "extra", "missing", "denied"])("keeps prior encrypted values after %s refusal", async reason => {
+    const { app, original } = await setup();
+    const value = new URL(await app.begin(owner, session, "existing-offers")).searchParams.get("state");
+    if (reason === "seller") gateway.identity.mockResolvedValueOnce(seller("seller-b"));
+    if (reason === "extra") gateway.exchange.mockResolvedValueOnce({ ...issued(), scopes: [...EBAY_OFFER_SCOPES, "extra"] });
+    if (reason === "missing") gateway.exchange.mockResolvedValueOnce({ ...issued(), scopes: [...EBAY_SCOPES] });
+    const flow = reason === "pin" ? service() : app;
+    const result = flow.complete(owner, session, value, "code", reason === "denied");
+    if (reason === "denied") expect(await result).toBe("denied");
+    else await expect(result).rejects.toThrow();
+    if (reason === "pin" || reason === "denied") expect(gateway.exchange).not.toHaveBeenCalled();
+    expect(await repo.connection(owner)).toMatchObject({ access: original.access, refresh: original.refresh,
+      sellerId: original.sellerId, connectedAt: original.connectedAt, scopes: original.scopes });
+  });
+
+  it("cannot override a pending consent or a stale connection version", async () => {
+    const { app, original } = await setup();
+    await expect(repo.begin(owner, session, config.fingerprint, randomUUID(), now.toISOString(),
+      new Date(now.getTime() + 60000).toISOString(), EBAY_OFFER_SCOPES, randomUUID())).rejects.toThrow();
+    expect((await repo.connection(owner))?.version).toBe(original.version);
+    const pending = await state();
+    await expect(app.begin(owner, session, "existing-offers")).rejects.toMatchObject({ code: "conflict" });
+    expect(await service().complete(owner, session, pending, "code")).toBe("connected");
+  });
 });

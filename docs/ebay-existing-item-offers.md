@@ -71,3 +71,26 @@ Migration 0016 adds one optional, immutable count to the existing attempt histor
 The count binds a review to the number of previously verified, distinct SKUs. Under the seller lock, require every other resource to have exactly one timely offer acknowledgement and one matching saved-ID verification, with current owner, listing, connection and grant bindings. A second client must obtain a new selection after this count changes. A competing draft can win the claim first. No provider request runs under those locks.
 
 Any extra fact, interrupted claim, conflicting ID, missing link, stale prior draft or uncertain result blocks further creation for private review. A verified SKU cannot be reused. This conservative policy requires intact local history and cannot rule out an external seller edit after the last observation. It confers no real execution authority.
+
+## What Inventory reads can establish
+
+The [read-only assessment](../src/application/ebayOfferCompetition.ts) uses injected responses only. It has no network client. The server must supply an authenticated seller context and selected plan. Nothing in the ordinary application calls it. The target is the exact item followed by one SKU-only offers query, with no marketplace or format filters. Use one shared ten-second cancellation signal and the existing 64 KiB JSON limit per response. No redirect, continuation, search by title, fallback or retry.
+
+| Observation | Decision |
+| --- | --- |
+| Wrong item, changed title or shipping, missing read, unparseable result | Stop. |
+| Either group reference array populated | Stop before the offers check. Omission on the strictly validated item means no membership reported at that instant. |
+| Any matching offer, including an unpublished offer, another format or a different marketplace | Stop immediately. A published offer or a listing reference also signals listing activity. |
+| HTTP 404 including 25713, inconsistent counts, missing data, pagination or filtering on an apparently empty result | Coverage unknown. Stop. The isolated test seller exception does not carry over. |
+| Strict HTTP 200 with total zero, empty offers and no continuation | No Inventory offers reported for this SKU on this read. Independent listings remain unknown. No permission to create. |
+
+The [Inventory v1.18.5 specification](https://developer.ebay.com/api-docs/master/sell/inventory/openapi/3/sell_inventory_v1_oas3.json) and [managing offers guide](https://developer.ebay.com/api-docs/sell/static/inventory/managing-offers.html) describe SKU-scoped retrieval. Always send the SKU despite the optional marker in the parameter table. The specification describes a generic 404 for this method. It does not establish that 25713 proves absence. [eBay's coverage note](https://developer.ebay.com/support/knowledge-base/5276) explains the visibility gap for listings created on the website or through Trading. A separate listing source or an expressly approved seller restriction is still necessary. An observation cannot reserve inventory against another client.
+
+## Separate local seller permission
+
+The account checks need [account read access](https://developer.ebay.com/api-docs/master/sell/account/openapi/3/sell_account_v1_oas3.json). Inventory reads support read-only access. Creating an offer needs broader inventory management. The local opt-in requests exactly base identity, `sell.account.readonly` and `sell.inventory`. This combination permits more at eBay than the application enables. It does not grant any normal item, offer, photo, or publishing action in this build.
+
+- Leave `EBAY_OFFER_CONNECTION_PIN` unset by default. Only an approved local launch may supply the server-only `offerConnectionPin` digest using independently verified owner, connection, seller and configuration evidence. Never derive approval from the current database row alone. Never use the disposable operator account as a substitute.
+- Require the existing connected seller, explicit confirmation and an exact version under lock. Refuse competing consent, a lease, or retained Inventory history. Starting authorization advances the version. The old encrypted values remain until the same seller and exact grant are verified and saved. The normal token contract interprets omitted scope as unchanged from the request. Explicit differences fail.
+- A successful authorization replaces the prior grant. No implicit renewal, switch back to readiness, reuse for image diagnostics, or ordinary credential access is provided. A different grant or renewed eligibility needs a separate review. No historical offer is adopted.
+- Before a live attempt verify the effective notice, exact source, seller and exclusive-use decision. Obtain authorization for the particular connection and request limits. A real read or send still needs separately approved transport and coverage evidence.
