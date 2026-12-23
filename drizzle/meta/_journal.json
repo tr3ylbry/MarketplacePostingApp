@@ -113,6 +113,13 @@
       "when": 1796417755813,
       "tag": "0015_normal_media_authorization",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798016059438,
+      "tag": "0016_verified_offer_sequence",
+      "breakpoints": true
     }
   ]
 }

@@ -49,7 +49,7 @@ export class DrizzleExistingOfferStore implements OfferStore {
     return Number(result.rows[0].ms);
   }
 
-  async snapshot(actor: OfferActor, listingId: string, guard?: Guard): Promise<OfferSnapshot> {
+  async snapshot(actor: OfferActor, listingId: string, guard?: Guard, policy: "managed" | "exclusive" = "managed"): Promise<OfferSnapshot> {
     const owner = ownerIdSchema.parse(actor.owner), session = inventoryId.parse(actor.sessionId);
     inventoryId.parse(listingId);
     return this.db.transaction(async tx => {
@@ -77,10 +77,11 @@ export class DrizzleExistingOfferStore implements OfferStore {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended('inventory:sandbox:' || ${seller},0))`);
       // A detached listing or seller change cannot clear earlier history.
       const resources = await tx.select().from(ebayInventoryResources)
-        .where(sql`(seller_key=${seller} AND (sku=${plan.item.sku} OR hold='seller'))
+        .where(sql`(seller_key=${seller} AND (sku=${plan.item.sku} OR (${policy === 'managed'} AND hold='seller')))
           OR (owner_id=${owner} AND historical_listing_id=${listingId})`).limit(2).for("update");
       const resource = resources[0];
       let savedId: string | null = null, intent: string | null = null;
+      let legacyParent = false;
       let lease = Infinity;
       if (resource) {
         if (resources.length !== 1 || resource.ownerId !== owner || resource.sellerKey !== seller ||
@@ -96,6 +97,7 @@ export class DrizzleExistingOfferStore implements OfferStore {
         }
         const facts = await tx.select().from(ebayInventoryEvidence).where(sql`resource_id=${resource.id}`).limit(3);
         const parent = history[0];
+        legacyParent = parent.offerPredecessors === null;
         if (guard) {
           const { claim, phase } = guard, a = history[history.length - 1];
           if (claim.resourceId !== resource.id || a.id !== claim.id || a.revision !== claim.revision ||
@@ -115,6 +117,19 @@ export class DrizzleExistingOfferStore implements OfferStore {
         } else if (facts.length || resource.hold !== (guard.phase === "fenced" ? "seller" : "none")) throw Error();
       } else if (guard) throw Error();
 
+      let predecessors: number | null = null;
+      if (policy === "exclusive") {
+        // All other seller history must still be clean. Exclude only this
+        // exact resource, whose claims and evidence were checked above.
+        const prior = await tx.execute(sql`SELECT public.verified_offer_count(
+          ${seller}, ${owner}, ${resource?.id ?? null}, ${c.id}, ${c.version},
+          ${this.configHash}, ${c.grant}, ${savedId}) AS n`);
+        predecessors = Number(prior.rows[0].n);
+        if (!Number.isSafeInteger(predecessors) || predecessors < 0) throw Error();
+        // An old saved reference may still be inspected, but its inspection
+        // can never qualify a later creation.
+        if (legacyParent) predecessors = null;
+      }
       const locked = await tx.execute(sql`SELECT 1 FROM sessions WHERE user_id=${owner} AND id=${session} FOR SHARE`);
       if (locked.rowCount !== 1) throw Error();
       const clock = (await tx.execute(sql`SELECT floor(extract(epoch FROM clock_timestamp())*1000) AS now,
@@ -123,7 +138,7 @@ export class DrizzleExistingOfferStore implements OfferStore {
         WHERE s.user_id=${owner} AND s.id=${session}`)).rows[0];
       const now = Number(clock.now), until = Math.min(Number(clock.until), lease);
       if (!Number.isFinite(now) || !Number.isFinite(until) || now >= until) throw Error();
-      return { plan, binding, savedId, intent, now, until };
+      return { plan, binding, savedId, intent, now, until, predecessors };
     });
   }
 }

@@ -44,6 +44,8 @@ export function singleSellerOfferWorkflow(store: OfferStore, provider: SingleSel
 
 function offerWorkflow(store: OfferStore, policy: Policy, session: Session) {
   const { provider } = policy;
+  const load = (actor: OfferActor, listingId: string, guard?: Guard) =>
+    store.snapshot(actor, listingId, guard, policy.kind);
   const choices = new WeakMap<Selection, Pending>();
   const pending = new WeakMap<Review, Pending>();
 
@@ -52,9 +54,9 @@ function offerWorkflow(store: OfferStore, policy: Policy, session: Session) {
       const actor = await session();
       if (!actor) return null;
       if (policy.kind !== "managed") return null;
-      const initial = await store.snapshot(actor, listingId);
+      const initial = await load(actor, listingId);
       const revision = linkedRevision(initial, await policy.provider.managedLink(Object.freeze({ ...initial.binding })));
-      const snapshot = await store.snapshot(actor, listingId);
+      const snapshot = await load(actor, listingId);
       const digest = offerDigest(snapshot.plan, revision);
       if (!sameInventoryBinding(initial.binding, snapshot.binding) || initial.savedId !== snapshot.savedId ||
           (snapshot.savedId && snapshot.intent !== digest)) return null;
@@ -79,7 +81,7 @@ function offerWorkflow(store: OfferStore, policy: Policy, session: Session) {
     try {
       const actor = await session();
       if (actor?.owner !== policy.owner) return null;
-      const initial = await store.snapshot(actor, listingId);
+      const initial = await load(actor, listingId);
       const { binding, plan, savedId } = initial;
       const expires = Math.min(initial.until, initial.now + 300_000);
       const live = () => !signal.aborted && performance.now() < start + 30_000 && Date.now() < expires;
@@ -91,10 +93,10 @@ function offerWorkflow(store: OfferStore, policy: Policy, session: Session) {
         await provider.readItem(Object.freeze({ ...binding }), plan.item.sku, signal));
       const current = await session();
       if (!live() || current?.owner !== actor.owner || current.sessionId !== actor.sessionId) return null;
-      const snapshot = await store.snapshot(current, listingId);
+      const snapshot = await load(current, listingId);
       const until = Math.min(expires, snapshot.until);
       if (!live() || Math.max(snapshot.now, Date.now()) >= until ||
-          !sameInventoryBinding(binding, snapshot.binding) || offerDigest(snapshot.plan, revision) !== digest ||
+          initial.predecessors !== snapshot.predecessors || !sameInventoryBinding(binding, snapshot.binding) || offerDigest(snapshot.plan, revision) !== digest ||
           savedId !== snapshot.savedId || (savedId && snapshot.intent !== digest)) return null;
       const details = { title: plan.item.fields.product.title, sku: plan.item.sku, expiresAt: new Date(until).toISOString() };
       const entry = { sessionId: actor.sessionId, snapshot, revision, digest, itemObservation,
@@ -121,8 +123,8 @@ function offerWorkflow(store: OfferStore, policy: Policy, session: Session) {
       const { binding } = entry.snapshot;
       const actor = await session();
       if (actor?.owner !== binding.ownerId || actor.sessionId !== entry.sessionId) return null;
-      const next = await store.snapshot(actor, binding.listingId);
-      if (!sameInventoryBinding(binding, next.binding) || next.savedId ||
+      const next = await load(actor, binding.listingId);
+      if (next.predecessors !== entry.snapshot.predecessors || !sameInventoryBinding(binding, next.binding) || next.savedId ||
           offerDigest(next.plan, entry.revision) !== entry.digest || performance.now() >= entry.deadline ||
           Math.max(Date.now(), next.now) >= Math.min(next.until, Date.parse(choice.expiresAt))) return null;
       const review = Object.freeze({ ...choice, action: "create" as const,
@@ -151,8 +153,8 @@ function offerWorkflow(store: OfferStore, policy: Policy, session: Session) {
     async function current(guard?: Guard) {
       const actor = await session();
       if (!actor || actor.owner !== binding.ownerId || actor.sessionId !== sessionId) throw Error();
-      const next = await store.snapshot(actor, listingId, guard);
-      if (!sameInventoryBinding(next.binding, binding) || next.savedId !== savedId ||
+      const next = await load(actor, listingId, guard);
+      if (next.predecessors !== snapshot.predecessors || !sameInventoryBinding(next.binding, binding) || next.savedId !== savedId ||
           offerDigest(next.plan, revision) !== digest || (savedId && next.intent !== digest)) throw Error();
       check(next.now, next.until);
       return next;
@@ -174,7 +176,12 @@ function offerWorkflow(store: OfferStore, policy: Policy, session: Session) {
         configHash: binding.configHash, grantHash: binding.grantHash, sessionId,
         actionHash: inventoryDigest(randomUUID()), operation: savedId ? "inspect" : "initial-stage",
       };
-      claim = await store.inventory.claim(input);
+      if (policy.kind === "exclusive" && (!savedId || snapshot.predecessors !== null)) {
+        if (snapshot.predecessors === null) throw Error();
+        claim = await store.inventory.claimOffer(input, snapshot.predecessors);
+      } else {
+        claim = await store.inventory.claim(input);
+      }
       const guard = { claim, phase: "preparing", digest } as const;
       started = (await current(guard)).now;
 
@@ -223,9 +230,9 @@ function offerWorkflow(store: OfferStore, policy: Policy, session: Session) {
       if (ack.late) return result("needs-review");
       const actor = await session();
       if (actor?.owner !== binding.ownerId || actor.sessionId !== sessionId) return result("needs-review");
-      const saved = await store.snapshot(actor, listingId);
+      const saved = await load(actor, listingId);
       check(saved.now, Math.min(saved.until, final.until));
-      if (!sameInventoryBinding(saved.binding, binding) || saved.savedId !== id || saved.intent !== digest ||
+      if (saved.predecessors !== snapshot.predecessors || !sameInventoryBinding(saved.binding, binding) || saved.savedId !== id || saved.intent !== digest ||
           offerDigest(saved.plan, revision) !== digest) return result("needs-review");
       return result("reference-saved");
     } catch {

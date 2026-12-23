@@ -22,6 +22,7 @@ export const PRIMARY_OPERATOR_REQUIRED_FILES = Object.freeze([...OPERATOR_REQUIR
   "src/infrastructure/ebay/freshImageCapture.ts", "src/infrastructure/ebay/imageDownloader.ts",
   "src/infrastructure/storage/primaryRgbDiagnosticComparison.ts", "src/infrastructure/storage/ordinaryRgbComparison.ts",
   "src/infrastructure/storage/captureSource.ts", "drizzle/meta/_journal.json", "drizzle/0015_normal_media_authorization.sql",
+  "drizzle/0016_verified_offer_sequence.sql",
 ]);
 export function assertPrimaryFeasibilityCheckout(pins: { head: string; tree: string; lockfile: string }) {
   assertCheckout(pins.head, PRIMARY_OPERATOR_REQUIRED_FILES, pins);
