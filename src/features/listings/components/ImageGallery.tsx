@@ -1,7 +1,7 @@
 "use client";
 import type { PhotoBundlePlan } from "../photoBundle";
 import Image from "next/image";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Listing } from "../../../domain/listing";
 import { imageName, MAX_IMAGE_BYTES, MAX_IMAGE_COUNT } from "../../../domain/listingImage";
 import { prepareImageAction, finalizeImageAction, removeImageAction, reorderImagesAction } from "../../../app/listings/imageActions";
@@ -52,7 +52,9 @@ export function ImageGallery({ listing, onChange, onChanging, disabled = false }
       for (const cleanup of cleanups) cleanup();
     };
   }, []);
-  useEffect(() => {
+  // Restore focus as the controls become enabled, before the browser paints
+  // a completed operation with focus left on the document body.
+  useLayoutEffect(() => {
     if (busy) return;
     if (focusBundle.current) { bundleButton.current?.focus(); focusBundle.current = false; }
     if (!focusAfterChange.current) return;
