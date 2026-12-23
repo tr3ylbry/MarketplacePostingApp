@@ -266,7 +266,7 @@ it("upgrades populated pre-0015 history without inventing authorization, and rep
     expect(await legacy.status(f.owner,ids[4])).toEqual({state:"residual",associated:false});
     expect(await old.db.select().from(receipts)).toEqual(beforeReceipts);
     await expect(old.db.delete(a).where(eq(a.id,ids[1]))).rejects.toThrow();
-    expect((await old.pool.query("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations")).rows[0].n).toBe(16);
+    expect((await old.pool.query("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations")).rows[0].n).toBe(17);
   }finally{await old?.close();rmSync(folder,{recursive:true,force:true});}
 },30_000);
 

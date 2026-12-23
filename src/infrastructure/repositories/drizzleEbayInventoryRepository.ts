@@ -68,7 +68,20 @@ export class DrizzleEbayInventoryRepository {
       throw new InventoryPersistenceError("unavailable");
     }
   }
-  async claim(input: InventoryClaimInput): Promise<InventoryClaim> {
+  claim(input: InventoryClaimInput) {
+    return this.reserve(input, null);
+  }
+
+  // Internal existing-item offer path only. Ordinary Inventory callers
+  // cannot opt in through their claim payload. SQL checks the sequence again.
+  async claimOffer(input: InventoryClaimInput, count: number) {
+    if (input.operation === "cleanup" || !Number.isSafeInteger(count) || count < 0) {
+      throw new InventoryPersistenceError("invalid");
+    }
+    return this.reserve(input, count);
+  }
+
+  private async reserve(input: InventoryClaimInput, offerPredecessors: number | null): Promise<InventoryClaim> {
     return this.protect(async () => {
       const value = inventoryClaimInput.parse(input), token = randomUUID();
       return this.db.transaction(async tx => {
@@ -83,7 +96,7 @@ export class DrizzleEbayInventoryRepository {
         }
         if (value.operation !== "inspect") {
           const [held] = await tx.select({ id: resources.id }).from(resources).where(and(eq(resources.sellerKey, seller), eq(resources.hold, "seller"))).limit(1);
-          if (held || resource.hold !== "none") throw new InventoryPersistenceError("blocked");
+          if ((held && offerPredecessors === null) || resource.hold !== "none") throw new InventoryPersistenceError("blocked");
         }
         const [consumed] = await tx.select({ id: attempts.id }).from(attempts).where(and(eq(attempts.ownerId, value.ownerId), eq(attempts.actionHash, value.actionHash))).limit(1);
         if (consumed) throw new InventoryPersistenceError("blocked");
@@ -96,7 +109,7 @@ export class DrizzleEbayInventoryRepository {
             .where(and(eq(attempts.id, old.id), eq(attempts.revision, old.revision)));
         }
         const { sessionId, ...binding } = value;
-        const [row] = await tx.insert(attempts).values({ ...binding, id: randomUUID(), resourceId: resource.id,
+        const [row] = await tx.insert(attempts).values({ ...binding, offerPredecessors, id: randomUUID(), resourceId: resource.id,
           sessionHash: await sessionHash(tx, value.ownerId, sessionId), claimHash: inventoryDigest(token),
           leaseUntil: new Date(now.getTime() + INVENTORY_LEASE_MS).toISOString(), createdAt: now.toISOString(), updatedAt: now.toISOString() }).returning();
         return claimValue(row, token);

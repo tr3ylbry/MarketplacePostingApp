@@ -30,7 +30,7 @@ Exclusive use is a human undertaking. The last checks cannot prevent an external
 
 ## History and failure behavior
 
-The [repository](../src/infrastructure/repositories/drizzleEbayExistingOffer.ts) uses the [existing Inventory history](ebay-inventory-persistence.md). A fresh initial-stage attempt fences only this offer creation. Its payload digest includes both planned records and either the independent revision or the single-seller policy binding. The separate empty-media marker distinguishes it from item writes. An existing item intent cannot be reused. Verification consumes its own inspect claim. No migration or new retention rule is needed.
+The [repository](../src/infrastructure/repositories/drizzleEbayExistingOffer.ts) uses the [existing Inventory history](ebay-inventory-persistence.md). A fresh initial-stage attempt fences only this offer creation. Its payload digest includes both planned records and either the independent revision or the single-seller policy binding. The separate empty-media marker distinguishes it from item writes. An existing item intent cannot be reused. Verification consumes its own inspect claim. The original managed policy needs no new retention rule.
 
 Reviews are one-use and process-local, at most five minutes. Confirmations have a 30-second work budget and two shared slots held through settlement. Each step checks the exact owner and session. The final check takes listing, connection, seller, resource, attempt and session locks before sampling database wall time. The existing 60-second claim lease and earlier deadlines still win. Provider work stays outside transactions.
 
@@ -43,7 +43,7 @@ Reviews are one-use and process-local, at most five minutes. Confirmations have 
 | Late or contradictory evidence, interrupted verification, changed context or an ambiguous read | Preserve history for private review. Do not adopt a candidate or send another request automatically. |
 | Matching verification | Display historical status only. Keep the existing seller hold and all consumed actions. |
 
-The conservative seller hold also blocks additional writes for other drafts. No override, purge, reconnection shortcut or automatic release was added. The UI never returns the seller, offer ID, proof, response body or credentials.
+The seller hold blocks ordinary Inventory and managed-item writes for other drafts. Only the prospective offer sequence below has a narrow exception. No override, purge, reconnection shortcut or automatic release was added. The UI never returns the seller, offer ID, proof, response body or credentials.
 
 ## Before live use
 
@@ -55,3 +55,11 @@ Run the focused tests in the [isolated test environment](../README.md#validation
 npm test -- src/application/ebayExistingOffer.test.ts src/test/offerProbe.test.ts src/features/ebay/SingleSellerReview.test.tsx
 npm run test:integration -- src/infrastructure/repositories/ebayExistingOffer.integration.test.ts
 ```
+
+## Multiple items for one seller (offline)
+
+Migration 0016 adds one optional, immutable count to the existing attempt history. Only a fresh single-seller offer claim and its saved-ID verification can use it. An absent count keeps the original rules, including for every historical attempt. The generic Inventory writer, managed workflow and cleanup receive no exception. No hold is cleared.
+
+The count binds a review to the number of previously verified, distinct SKUs. Under the seller lock, require every other resource to have exactly one timely offer acknowledgement and one matching saved-ID verification, with current owner, listing, connection and grant bindings. A second client must obtain a new selection after this count changes. A competing draft can win the claim first. No provider request runs under those locks.
+
+Any extra fact, interrupted claim, conflicting ID, missing link, stale prior draft or uncertain result blocks further creation for private review. A verified SKU cannot be reused. This conservative policy requires intact local history and cannot rule out an external seller edit after the last observation. It confers no real execution authority.

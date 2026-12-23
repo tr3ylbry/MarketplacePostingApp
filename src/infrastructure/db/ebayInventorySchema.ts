@@ -36,6 +36,7 @@ export const ebayInventoryAttempts = pgTable("ebay_inventory_attempts", {
   claimHash: text("claim_hash").notNull(), revision: integer("revision").notNull().default(0),
   state: text("state").notNull().default("preparing"), leaseUntil: instant("lease_until").notNull(),
   intentAt: instant("intent_at"), payloadDigest: text("payload_digest"), mediaManifestDigest: text("media_manifest_digest"),
+  offerPredecessors: integer("offer_predecessors"),
   createdAt: instant("created_at").notNull(), updatedAt: instant("updated_at").notNull(),
 }, t => [
   foreignKey({ columns: [t.resourceId, t.ownerId], foreignColumns: [ebayInventoryResources.id, ebayInventoryResources.ownerId], name: "inventory_attempt_resource_owner" }).onDelete("restrict"),

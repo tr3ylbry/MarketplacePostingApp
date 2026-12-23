@@ -10,14 +10,15 @@ export type OfferPlan = Extract<ReturnType<typeof planUnpublishedOffer>, { issue
 export type OfferActor = { owner: string; sessionId: string };
 export type OfferSnapshot = {
   binding: InventoryBinding; plan: OfferPlan; now: number; until: number;
-  savedId: string | null; intent: string | null;
+  savedId: string | null; intent: string | null; predecessors: number | null;
 };
 
 export type Guard = { claim: InventoryClaim; phase: "preparing" | "fenced" | "verified"; digest: string };
 export interface OfferStore {
-  snapshot(actor: OfferActor, listingId: string, guard?: Guard): Promise<OfferSnapshot>;
+  snapshot(actor: OfferActor, listingId: string, guard?: Guard, policy?: "exclusive" | "managed"): Promise<OfferSnapshot>;
   time(): Promise<number>;
   inventory: {
+    claimOffer(input: InventoryClaimInput, count: number): Promise<InventoryClaim>;
     claim(input: InventoryClaimInput): Promise<InventoryClaim>;
     recordIntent(claim: InventoryClaim, intent: InventoryIntent, context: InventoryClaimInput): Promise<InventoryClaim>;
     acknowledge(claim: InventoryClaim, record: InventoryEvidence): Promise<{ late: boolean; revision: number }>;

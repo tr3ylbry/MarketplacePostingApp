@@ -539,3 +539,184 @@ it.each(["cancel", "wrong-step", "expiry", "session"])("refuses a ticket after %
   expect(await run({ action: "create", ticket, exclusive: true })).toMatchObject({ outcome: "blocked" });
   expect(f.exclusive.createUnpublished).not.toHaveBeenCalled();
 });
+
+type Seller = Awaited<ReturnType<typeof exclusiveFixture>>;
+
+async function anotherDraft(f: Seller, offerId: string) {
+  const listing = await f.listings.create(f.owner, listingFixture());
+  const sku = ebaySku(listing.id);
+  const provider = {
+    ...f.exclusive,
+    readItem: vi.fn(async () => json({ ...f.item, sku, product: { title: listing.title } })),
+    createUnpublished: vi.fn(async () => json({ offerId }, 201)),
+    readOffer: vi.fn(async () => json({ ...f.offer, sku, offerId })),
+  };
+  const flow = singleSellerOfferWorkflow(f.store, provider, f.session, f.pin);
+  const inspect = () => flow.inspect(listing.id);
+  async function select() {
+    const item = await inspect();
+    if (item?.action !== "select") throw Error("Item unavailable");
+    const review = await flow.select(item);
+    if (!review) throw Error("Selection unavailable");
+    return review;
+  }
+  return { flow, inspect, select, listing, sku, provider };
+}
+
+async function verifyReference(f: Pick<Seller, "inspect" | "flow">) {
+  const review = await f.inspect();
+  if (review?.action !== "verify") throw Error("Expected verification only");
+  expect((await f.flow.confirm(review)).state).toBe("observed-unpublished");
+}
+
+async function complete(f: Pick<Seller, "inspect" | "flow" | "select">) {
+  expect((await f.flow.confirm(await f.select())).state).toBe("reference-saved");
+  await verifyReference(f);
+}
+
+describe("prospective offer sequence under one seller lock", () => {
+  it("allows three different items only with fresh review and exact verification between them", async () => {
+    const f = await exclusiveFixture();
+    const second = await anotherDraft(f, "2222"), third = await anotherDraft(f, "3333");
+    const stale = await second.select();
+    expect((await f.flow.confirm(await f.select())).state).toBe("reference-saved");
+    expect(await second.inspect()).toBeNull();
+    await f.login();
+    await verifyReference(f);
+    const other = await third.select();
+    expect((await second.flow.confirm(stale)).state).toBe("blocked");
+    await complete(second);
+    expect((await third.flow.confirm(other)).state).toBe("blocked");
+    await complete(third);
+    for (const item of [f, second, third]) {
+      expect(await item.inspect()).toBeNull();
+      expect(await existingOfferHistory(f.db, f.owner, item.listing.id)).toBe("observed");
+      expect(await f.store.inventory.projection(f.owner, item.listing.id)).toMatchObject({
+        hold: "seller", canStage: false, canDelete: false,
+      });
+    }
+    const rows = await f.pool.query("SELECT offer_predecessors FROM ebay_inventory_attempts WHERE owner_id=$1 AND intent_at IS NOT NULL ORDER BY ordinal", [f.owner]);
+    expect(rows.rows.map(row => row.offer_predecessors)).toEqual([0, 1, 2]);
+    expect(second.provider.createUnpublished).toHaveBeenCalledExactlyOnceWith(expect.anything(),
+      { ...f.payload, sku: second.sku }, expect.any(AbortSignal));
+    expect(third.provider.createUnpublished).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows at most one of two concurrently confirmed different drafts", async () => {
+    const f = await exclusiveFixture();
+    await complete(f);
+    const a = await anotherDraft(f, "2222"), b = await anotherDraft(f, "3333");
+    const [one, two] = await Promise.all([a.select(), b.select()]);
+    const results = await Promise.all([a.flow.confirm(one), b.flow.confirm(two)]);
+    expect(results.filter(x => x.state === "reference-saved")).toHaveLength(1);
+    expect(a.provider.createUnpublished.mock.calls.length + b.provider.createUnpublished.mock.calls.length).toBe(1);
+  });
+
+  it.each(["legacy", "lost", "published", "wrong-id", "before-send", "after-send"])(
+    "refuses another SKU with %s history", async kind => {
+      const f = await exclusiveFixture(), other = await anotherDraft(f, "2222");
+      if (kind === "legacy") {
+        // Ordinary managed creation still gets a permanent, non-qualifying hold.
+        await f.run();
+        expect((await f.run()).state).toBe("observed-unpublished");
+      } else {
+        const stop = new AbortController();
+        if (kind === "lost") f.exclusive.createUnpublished.mockRejectedValueOnce(Error("lost"));
+        if (kind === "before-send") f.exclusive.inspectCompetition.mockImplementationOnce(async () => {
+          stop.abort();
+          return { offers: json({ total: 0, offers: [] }), groups: "none", listings: "none" };
+        });
+        if (kind === "after-send") f.exclusive.createUnpublished.mockImplementationOnce(async () => {
+          stop.abort();
+          return json({ offerId: f.offer.offerId }, 201);
+        });
+        const result = await f.flow.confirm(await f.select(), stop.signal);
+        if (kind === "published" || kind === "wrong-id") {
+          const verify = await f.inspect();
+          if (verify?.action !== "verify") throw Error();
+          f.exclusive.readOffer.mockResolvedValue(json({ ...f.offer, ...(kind === "published" ?
+            { status: "PUBLISHED" } : { offerId: "765" }) }));
+          expect((await f.flow.confirm(verify)).state).toBe("needs-review");
+        } else expect(result.state).toBe("needs-review");
+        expect(f.exclusive.createUnpublished).toHaveBeenCalledTimes(kind === "before-send" ? 0 : 1);
+      }
+      expect(await other.inspect()).toBeNull();
+      expect(other.provider.readItem).not.toHaveBeenCalled();
+    });
+
+  it.each(["detached", "edited", "connection", "late", "conflict"])(
+    "invalidates a later selection after %s evidence on the first listing", async kind => {
+      const f = await exclusiveFixture();
+      const ack = vi.spyOn(f.store.inventory, "acknowledge");
+      await complete(f);
+      const other = await anotherDraft(f, "2222"), review = await other.select();
+      if (kind === "detached") await f.listings.delete(f.owner, f.listing.id);
+      else if (kind === "edited") await f.pool.query("UPDATE listings SET updated_at=clock_timestamp() WHERE id=$1", [f.listing.id]);
+      else if (kind === "connection") await f.db.update(schema.ebayConnections).set({ version: randomUUID() })
+        .where(eq(schema.ebayConnections.ownerId, f.owner));
+      else {
+        const [claim, fact] = ack.mock.calls[0];
+        const record = normalizeInventoryEvidence(fact);
+        const added = await f.store.inventory.acknowledge(claim, { ...record, code: kind === "conflict" ? "conflict" : "none",
+          related: [{ kind: "offer", id: "666" }] });
+        expect(added.late).toBe(true);
+      }
+      expect((await other.flow.confirm(review)).state).toBe("blocked");
+      expect(await other.inspect()).toBeNull();
+      expect(other.provider.createUnpublished).not.toHaveBeenCalled();
+    });
+
+  it("does not verify the same offer ID on a different SKU", async () => {
+    const f = await exclusiveFixture();
+    await complete(f);
+    const other = await anotherDraft(f, f.offer.offerId);
+    expect((await other.flow.confirm(await other.select())).state).toBe("needs-review");
+    expect(await other.inspect()).toBeNull();
+    await expect((await anotherDraft(f, "3333")).inspect()).resolves.toBeNull();
+    expect(other.provider.readOffer).not.toHaveBeenCalled();
+  });
+});
+
+it("keeps the generic writer blocked, rejects stale counts and guards intent even after claim", async () => {
+  const f = await exclusiveFixture();
+  const ack = vi.spyOn(f.store.inventory, "acknowledge");
+  await complete(f);
+  const other = await anotherDraft(f, "2222");
+  const actor = (await f.session())!;
+  const { binding } = await f.store.snapshot(actor, other.listing.id, undefined, "exclusive");
+  const input = {
+    ownerId: actor.owner, sessionId: actor.sessionId, listingId: other.listing.id,
+    listingVersion: binding.listingVersion, connectionId: binding.connectionId,
+    connectionVersion: binding.connectionVersion, grantHash: binding.grantHash, configHash: binding.configHash,
+    operation: "initial-stage" as const, actionHash: inventoryDigest(randomUUID()),
+  };
+  await expect(f.store.inventory.claim(input)).rejects.toThrow();
+  await expect(f.store.inventory.claimOffer(input, 0)).rejects.toThrow();
+  await expect(f.store.inventory.claimOffer(input, 2)).rejects.toThrow();
+  const claim = await f.store.inventory.claimOffer(input, 1);
+  await expect(f.pool.query("UPDATE ebay_inventory_attempts SET offer_predecessors=NULL,revision=revision+1 WHERE id=$1",
+    [claim.id])).rejects.toThrow(/Immutable Inventory/);
+  const intent = { payloadDigest: inventoryDigest("synthetic"), mediaManifestDigest: inventoryDigest("other operation") };
+  await expect(f.store.inventory.recordIntent(claim, intent, input)).rejects.toThrow();
+  const [parent, fact] = ack.mock.calls[0];
+  await f.store.inventory.acknowledge(parent, { ...normalizeInventoryEvidence(fact), code: "conflict" });
+  await expect(f.store.inventory.recordIntent(claim, {
+    ...intent, mediaManifestDigest: inventoryDigest("existing-item-offer-v1:no-media"),
+  }, input)).rejects.toThrow();
+  const row = (await f.pool.query("SELECT intent_at,state,offer_predecessors FROM ebay_inventory_attempts WHERE id=$1",
+    [claim.id])).rows[0];
+  expect(row).toEqual({ intent_at: null, state: "preparing", offer_predecessors: 1 });
+});
+
+it("refuses a different owner after the original seller connection is removed", async () => {
+  const first = await exclusiveFixture();
+  await complete(first);
+  await first.db.delete(schema.ebayConnections).where(eq(schema.ebayConnections.ownerId, first.owner));
+  const next = await exclusiveFixture();
+  await next.db.update(schema.ebayConnections).set({ sellerId: first.seller }).where(eq(schema.ebayConnections.ownerId, next.owner));
+  const flow = singleSellerOfferWorkflow(next.store, next.exclusive, next.session, { ownerId: next.owner, sellerKey: first.seller });
+  expect(await flow.inspect(next.listing.id)).toBeNull();
+  expect(next.exclusive.readItem).not.toHaveBeenCalled();
+  expect(next.exclusive.createUnpublished).not.toHaveBeenCalled();
+  expect(await existingOfferHistory(next.db, next.owner, first.listing.id)).toBe("none");
+});
