@@ -58,7 +58,10 @@ it("cancels a pending read, stops further fetches and restores meaningful focus"
   render(<ImageGallery listing={bundleListing(2)} />);
   fireEvent.click(screen.getByRole("button", { name: "Download Photo Bundle" }));
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
-  fireEvent.click(screen.getByRole("button", { name: "Cancel photo bundle" }));
+  const cancelButton = screen.getByRole("button", { name: "Cancel photo bundle" });
+  cancelButton.focus();
+  expect(cancelButton).toHaveFocus();
+  fireEvent.click(cancelButton);
   await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Photo bundle cancelled."));
   expect(screen.getByRole("button", { name: "Download Photo Bundle" })).toHaveFocus();
   expect(cancel).toHaveBeenCalledTimes(1); expect(stream.locked).toBe(false);

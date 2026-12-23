@@ -162,6 +162,26 @@ it.each<[number, Reply]>([
   expect(f.probe.report().entries.slice(-1)[0]).toMatchObject({ committed:true, accepted:false, recorded:true });
 });
 
+it.each([
+  { auction: 0, fixedPrice: 1, accepted: true },
+  { auction: 1, fixedPrice: 0, accepted: false },
+])("requires consistent shipping before the simulated offer (auction $auction)", async ({ auction, fixedPrice, accepted }) => {
+  const f = await fixture();
+  const { sku, fields } = f.settings.plan.item;
+  f.replies[6] = json({ sku, product: fields.product, availability: {
+    shipToLocationAvailability: { quantity: 1, allocationByFormat: { auction, fixedPrice }, availabilityDistributions: [] },
+  } });
+  await f.run();
+  await f.probe.confirm(f.actor, f.signal);
+  const report = f.probe.report();
+  expect(report).toMatchObject({ phase: accepted ? "observed" : "stopped", retryAllowed: false, associated: false });
+  expect(report.entries[6]).toMatchObject({ committed: true, settled: true, accepted, recorded: true });
+  expect(f.requests).toHaveLength(accepted ? 9 : 7);
+  expect(f.requests.filter(call => call.path === "/sell/inventory/v1/offer")).toHaveLength(accepted ? 1 : 0);
+  expect(JSON.stringify(report)).not.toMatch(/allocationByFormat|availabilityDistributions/);
+  await expect(f.build().start(f.actor, f.signal)).resolves.toBeNull();
+});
+
 it.each([6,8,9])("keeps uncertain slot %i consumed on a lost response", async n => {
   const f = await fixture();
   f.hooks.set(n, async () => { throw Error("synthetic loss"); });
@@ -310,4 +330,32 @@ it("stops on source drift after the empty read and before any writes", async () 
   await probe.confirm(f.actor,f.signal);
   expect(probe.report().phase).toBe("stopped");
   expect(f.requests).toHaveLength(5);
+});
+
+it.each([
+  { change: {}, accepted: true },
+  { change: { tax: { applyTax: true } }, accepted: false },
+  { change: { listingPolicies: { eBayPlusIfEligible: true } }, accepted: false },
+  { change: { status: "PUBLISHED" }, accepted: false },
+  { change: { listingId: null }, accepted: false },
+  { change: { offerId: "884" }, accepted: false },
+])("retains the exact creation reference and consumes the final read %#", async ({ change, accepted }) => {
+  const f = await fixture();
+  const { item, offer } = f.settings.plan;
+  f.replies[6] = json({ sku: item.sku, product: item.fields.product, availability: {
+    shipToLocationAvailability: { quantity: 1, allocationByFormat: { auction: 0, fixedPrice: 1 }, availabilityDistributions: [] },
+  } });
+  f.replies[8] = json({ ...offer, status: "UNPUBLISHED", offerId: "883", listingDuration: "GTC",
+    listingPolicies: { eBayPlusIfEligible: false }, tax: { applyTax: false }, pricingSummary: {},
+    hideBuyerDetails: false, ...change });
+  await f.run();
+  await f.probe.confirm(f.actor, f.signal);
+  expect(f.requests).toHaveLength(9);
+  expect(f.requests[8]).toMatchObject({ method: "GET", path: "/sell/inventory/v1/offer/883" });
+  const report = f.probe.report();
+  expect(report).toMatchObject({ phase: accepted ? "observed" : "stopped", associated: false, retryAllowed: false });
+  expect(report.entries[8]).toMatchObject({ committed: true, status: 200, accepted, recorded: true, settled: true });
+  expect(JSON.stringify(report)).not.toMatch(/applyTax|eBayPlusIfEligible|offerId|listingPolicies/);
+  expect((await database.pool.query("SELECT reference FROM offer_probe.outcome WHERE slot=8")).rows[0].reference).toBe("883");
+  expect(await f.build().start(f.actor, f.signal)).toBeNull();
 });

@@ -2,6 +2,7 @@
 import "./offlinePrototypeGuards";
 import { accept, draft, requestFor, scopes, slots, type Slot } from "../../scripts/offer-probe/contract";
 import { inventoryDigest } from "../application/ebayInventoryPersistence";
+import { parseCaptureJson } from "../application/ebayCaptureReport";
 
 const seller = "TESTUSER_example";
 const pins = { sellerPin: inventoryDigest(seller), stablePin: inventoryDigest("ebay-sandbox-eias-v1\0synthetic-stable-identity") };
@@ -81,4 +82,96 @@ it.each(['{"total":1,"total":0}', '{"total":0}'+" ".repeat(65536), '{"total":'])
 });
 it.each(["..","1/2","1#x","1?x","0","-1","",undefined])("cannot build a read from a malformed or missing ID", value => {
   expect(() => requestFor("offer-read",config,plan,"",approval,value)).toThrow();
+});
+
+const allocation = { auction: 0, fixedPrice: 1 };
+const allocated = { quantity: 1, allocationByFormat: allocation };
+const withShipping = (ship: unknown) => ({ ...item, availability: { shipToLocationAvailability: ship } });
+
+it.each(["1.00000000000000001", "1e0", "1.0"])("requires integer spelling for item counts only (%s)", literal => {
+  const bytes = Buffer.from(JSON.stringify(item).replace('"quantity":1', '"quantity":' + literal));
+  expect(parseCaptureJson(bytes)).toEqual(item);
+  expect(() => accept("item-read", { status: 200, mime: "application/json", bytes }, plan, 0, pins)).toThrow();
+});
+
+it.each([
+  allocated,
+  { quantity: 1, availabilityDistributions: [] },
+  { ...allocated, availabilityDistributions: [] },
+])("accepts only consistent one-unit shipping metadata %#", shipping => {
+  expect(read("item-read", withShipping(shipping))).toEqual({});
+});
+
+it.each([
+  { ...allocated, quantity: 0 }, { ...allocated, quantity: 2 }, { ...allocated, quantity: "1" },
+  { allocationByFormat: allocation }, { ...allocated, unexpected: 1 },
+  ...[null, [], {}, { auction: 0 }, { fixedPrice: 1 }, { auction: 1, fixedPrice: 0 },
+    { auction: 1, fixedPrice: 1 }, { auction: 0, fixedPrice: 0 }, { auction: 0, fixedPrice: 2 },
+    { auction: 0, fixedPrice: "1" }, { auction: "0", fixedPrice: 1 }, { auction: 0.5, fixedPrice: 1 },
+    { auction: -1, fixedPrice: 2 }, { ...allocation, unknown: 1 },
+  ].map(allocationByFormat => ({ quantity: 1, allocationByFormat })),
+  ...[null, {}, [null], [{}], [{ merchantLocationKey: "synthetic", quantity: 1 }]]
+    .map(availabilityDistributions => ({ ...allocated, availabilityDistributions })),
+])("refuses incomplete, conflicting or location-specific shipping %#", shipping => {
+  expect(() => read("item-read", withShipping(shipping))).toThrow();
+});
+
+it.each([
+  { ...withShipping(allocated), sku: "other" },
+  { ...withShipping(allocated), product: { title: "other" } },
+  { ...withShipping(allocated), product: { ...item.product, imageUrls: [] } },
+  { ...withShipping(allocated), warnings: [{}] },
+  { ...withShipping(allocated), locale: "de_DE" },
+  { ...withShipping(allocated), availability: { ...withShipping(allocated).availability, pickupAtLocationAvailability: [] } },
+])("keeps non-shipping checks strict with valid allocation %#", data => {
+  expect(() => read("item-read", data)).toThrow();
+});
+
+it.each([
+  '"auction":1e-400', '"auction":0,"\\u0061uction":0', '"auction":0,"__proto__":{}',
+  '"auction":0,"fixedPrice":0', '"auction":0,"extra":0',
+])("rejects ambiguous wire allocation %#", fragment => {
+  const bytes = Buffer.from(JSON.stringify(withShipping(allocated)).replace('"auction":0', fragment));
+  expect(() => accept("item-read", { status: 200, mime: "application/json", bytes }, plan, 0, pins)).toThrow();
+});
+
+const expanded = {
+  ...offer, hideBuyerDetails: false, listingDuration: "GTC", pricingSummary: {}, listingPolicies: {},
+};
+const explicit = {
+  ...expanded, listingPolicies: { eBayPlusIfEligible: false }, tax: { applyTax: false },
+};
+
+it.each([expanded, explicit, { ...explicit, warnings: [] }])("accepts a complete unpublished readback only %#", data => {
+  expect(read("offer-read", data)).toEqual({});
+  expect(() => read("offer-read", data, 201)).toThrow();
+  expect(() => read("offer", data)).toThrow();
+  expect(JSON.parse(requestFor("offer", config, plan, "", approval).body!)).toEqual(plan.offer);
+});
+
+it.each([
+  { offerId: "0123" }, { offerId: 123 }, { offerId: "124" }, { sku: "different" },
+  { format: "AUCTION" }, { marketplaceId: "EBAY_CA" }, { status: "PUBLISHED" },
+  { status: undefined }, { status: "unpublished" }, { listing: null }, { listingId: null },
+  { listingStartDate: "future" }, { errors: [] }, { warnings: [{}] }, { error: null },
+  { listingDuration: undefined }, { listingDuration: "DAYS_7" }, { includeCatalogProductDetails: undefined },
+  { includeCatalogProductDetails: true }, { hideBuyerDetails: true }, { hideBuyerDetails: undefined },
+  { pricingSummary: undefined }, { pricingSummary: { price: { value: "0" } } },
+  { tax: undefined }, { tax: null }, { tax: {} }, { tax: [] }, { tax: { applyTax: true } },
+  { tax: { applyTax: 0 } }, { tax: { applyTax: "false" } }, { tax: { applyTax: false, vatPercentage: 0 } },
+  { tax: { applyTax: false, thirdPartyTaxCategory: "" } }, { tax: { applyTax: false, unknown: false } },
+  { listingPolicies: undefined }, { listingPolicies: {} }, { listingPolicies: null },
+  { listingPolicies: { eBayPlusIfEligible: 0 } }, { listingPolicies: { eBayPlusIfEligible: true } },
+  { listingPolicies: { ...explicit.listingPolicies, paymentPolicyId: "private" } },
+  { listingPolicies: { ...explicit.listingPolicies, bestOfferTerms: {} } }, { extra: {} },
+])("refuses conflicting, partial or unrecognized offer data %#", change => {
+  expect(() => read("offer-read", { ...explicit, ...change })).toThrow();
+});
+
+it.each([
+  '"applyTax":true,"\\u0061pplyTax":false', '"applyTax":false,"__proto__":{}',
+  '"applyTax":false,"listingId":null', '"applyTax":false,"constructor":false',
+])("refuses ambiguous tax evidence before accepting the offer %#", fragment => {
+  const bytes = Buffer.from(JSON.stringify(explicit).replace('"applyTax":false', fragment));
+  expect(() => accept("offer-read", { status: 200, mime: "application/json", bytes }, plan, 0, pins, "123")).toThrow();
 });

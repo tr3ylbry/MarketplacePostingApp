@@ -18,11 +18,19 @@ The immediate target is one privately managed listing with explicit marketplace 
 
 Run [the isolated walkthrough](isolated-walkthrough.md) and [the offer simulation](ebay-preparation.md#exercise-an-unpublished-offer-locally) against synthetic data. Run the [full check](../README.md#validation) in a clean tree with no personal environment files and a disposable database. Keep the test database, storage and provider processes separate from development. Record the tested tree, counts, command exit and any failed attempts. Verify CI on the submitted revision before integration.
 
-## eBay decision still open
+## eBay acceptance and limits
 
-- Verify Business Policies enrollment read-only after processing. A successful HTTP response to the enrollment submission does not prove enrollment. A negative or unclear result needs review. Do not repeat enrollment.
-- Before any separately approved [disposable seller experiment](ebay-disposable-offer-operator.md), review both identity pins, the empty dedicated account, isolated database, notice, time window, request limits and residual item risk. Any older activation without the verified stable seller binding is obsolete.
-- A pass must show the created offer ID and a matching readback with explicit unpublished status. It would establish one test result only. Normal write access still requires a decision on [ownership and concurrent changes](ebay-inventory-lifecycle-design.md), durable recovery and deletion safety. Automatic eBay photos and live publishing are outside this V1 path.
+One dedicated Sandbox seller completed this sequence across separate, bounded attempts. The checks below do not describe a single uninterrupted run.
+
+| Check | Result | Limit |
+| --- | --- | --- |
+| Business Policies enrollment | Confirmed by a subsequent read after the enrollment submission | Does not verify every policy, location or seller |
+| Existing item | One item write was acknowledged. The first verification stopped. Two subsequent inspection errors and a shipping mismatch preceded an exact one-unit match. | No second item write. The [shipping rule](ebay-disposable-offer-operator.md#single-unit-shipping-check) does not establish ownership. |
+| Unpublished offer | A separate test acknowledged creation and retained its ID. Earlier reads were refused. A later authenticated read of that same ID matched the seller, SKU, US fixed-price offer and explicit unpublished status. | No publication. The accepted record does not distinguish which [response shape](ebay-disposable-offer-operator.md#verify-the-recorded-offer) matched or establish historical field values. |
+
+All previous attempts are spent. The test item and draft may remain. Keep the records for private review. Do not reuse the seller as an empty fixture, repeat enrollment or recreate the offer. The dedicated seller's prior exception for an ambiguous lookup does not apply to V1.
+
+The V1 application supports local eBay preparation. The simulator covers creation, recovery and guarded removal with fake records. Ordinary eBay writes still require a separate decision on [ownership and concurrent changes](ebay-inventory-lifecycle-design.md), durable recovery and deletion safety. Automatic eBay photos and live publication remain outside this release path.
 
 ## Recovery rehearsal
 

@@ -86,3 +86,20 @@ describe("synthetic offer creation and readback", () => {
     });
   });
 });
+
+it("uses the same strict readback for synthetic saved-ID recovery and never grants a write", () => {
+  const plan = planUnpublishedOffer(listingFixture());
+  if (plan.issue) throw Error();
+  const created = { status: 201, offerId: "synthetic-offer" };
+  const response = { ...plan.offer, status: 200, offerId: created.offerId, offerStatus: "UNPUBLISHED",
+    hideBuyerDetails: false, listingDuration: "GTC", pricingSummary: {},
+    listingPolicies: { eBayPlusIfEligible: false }, tax: { applyTax: false } };
+  const result = { simulation: true, createdId: created.offerId, ownership: "unproven",
+    canPublish: false, canDelete: false, canRetry: false };
+  expect(compareFakeUnpublishedOffer(plan, created, response)).toEqual({ ...result, state: "observed-unpublished" });
+  for (const change of [{ offerStatus: "PUBLISHED" }, { listingId: null }, { sku: "changed" },
+    { offerId: "other" }, { tax: {} }, { tax: { applyTax: true } }, { price: 1 }]) {
+    expect(compareFakeUnpublishedOffer(plan, created, { ...response, ...change }))
+      .toEqual({ ...result, state: "needs-review" });
+  }
+});
