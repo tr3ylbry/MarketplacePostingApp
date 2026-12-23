@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
-import { EBAY_SCOPES, sameEbayScopes } from "../../application/ebayConnection";
+import { hasOfferScopes } from "../../application/ebayConnection";
 import { planForSku, noOfferMedia, savedOfferId, type OfferActor, type OfferSnapshot, type ItemLookup, type Guard, type OfferStore } from "../../application/ebayExistingOffer";
 import { inventoryDigest, inventoryHash, inventoryId } from "../../application/ebayInventoryPersistence";
 import { planUnpublishedOffer } from "../../application/ebayUnpublishedOffer";
@@ -11,7 +11,6 @@ import { DrizzleEbayInventoryRepository } from "./drizzleEbayInventoryRepository
 type Database = NodePgDatabase<typeof tables>;
 type Attempt = typeof tables.ebayInventoryAttempts.$inferSelect;
 type Evidence = typeof tables.ebayInventoryEvidence.$inferSelect;
-const scopes = [...EBAY_SCOPES, EBAY_SCOPES[0] + "/sell.account.readonly", EBAY_SCOPES[0] + "/sell.inventory"];
 
 // Never resume a worker or infer a reference from an inspection. Only a single
 // clean, on-time 201 belonging to the same offer intent can open verification.
@@ -70,7 +69,7 @@ export class DrizzleExistingOfferStore implements OfferStore {
         grant: sql<string>`public.real_media_grant_version(scopes)` }).from(ebayConnections)
         .where(sql`owner_id=${owner} AND status='connected' AND environment='sandbox'
           AND config_hash=${this.configHash} AND lease_token IS NULL AND lease_until IS NULL`).for("update");
-      if (!c || !sameEbayScopes(c.scopes, scopes)) throw Error();
+      if (!c || !hasOfferScopes(c.scopes)) throw Error();
       const seller = inventoryHash.parse(c.seller);
       const binding = { ownerId: owner, listingId, listingVersion: derived.listingVersion,
         environment: "sandbox" as const, sellerKey: seller, connectionId: c.id,

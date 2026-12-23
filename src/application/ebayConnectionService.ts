@@ -2,22 +2,36 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { ownerIdSchema } from "./owner";
 import { observeBound, observeConsumed, observeUnbound, type EbayCallbackObservation } from "./ebayCallbackObservation";
-import { EBAY_OAUTH_STATE_SECONDS, EBAY_DISCOVERY_SCOPES, ebayScopesFor, sameEbayScopes, hasEbayReadinessScopes, validEbayScopes, EbayError, type EbayAuthorizationProfile, type EbayConfig, type EbayConnection, type EbayConnectionRepository, type EbayGateway, type EbayTokens, type TokenEnvelope } from "./ebayConnection";
+import { EBAY_OAUTH_STATE_SECONDS, EBAY_DISCOVERY_SCOPES, hasOfferScopes, ebayScopesFor, sameEbayScopes, hasEbayReadinessScopes, validEbayScopes, EbayError, type EbayAuthorizationProfile, type EbayConfig, type EbayConnection, type EbayConnectionRepository, type EbayGateway, type EbayTokens, type TokenEnvelope } from "./ebayConnection";
 interface Cipher { encrypt(value: string, aad: string): TokenEnvelope; decrypt(value: TokenEnvelope, aad: string): string }
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 const stateValue = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const add = (date: Date, seconds: number) => new Date(date.getTime() + seconds * 1000).toISOString();
 const aad = (row: EbayConnection, kind: "access" | "refresh", seller: string) => JSON.stringify(["ebay-oauth-v1", kind, row.ownerId, "sandbox", row.id, row.configHash, seller]);
-export function createEbayConnectionService(repo: EbayConnectionRepository, gateway: EbayGateway, cipher: Cipher, config: EbayConfig, clock = () => new Date()) {
+// Server-only configuration. Never derive the expected pin from browser input.
+export function offerConnectionPin(row: Pick<EbayConnection, "ownerId" | "id" | "sellerId" | "configHash">) {
+  return hash(JSON.stringify(["existing-offers-v1", row.ownerId, row.id, row.sellerId, row.configHash]));
+}
+
+export function createEbayConnectionService(repo: EbayConnectionRepository, gateway: EbayGateway, cipher: Cipher, config: EbayConfig, clock = () => new Date(), offerPin?: string) {
+  function approved(owner: string, row: EbayConnection | null) {
+    return !!row && config.origin === "https://127.0.0.1:3000" && row.ownerId === owner &&
+      row.environment === "sandbox" && row.status === "connected" && row.configHash === config.fingerprint &&
+      !!row.access && !!row.refresh && !row.leaseToken && !row.leaseUntil && validEbayScopes(row.scopes) &&
+      !!row.sellerId && /^[a-f0-9]{64}$/.test(row.sellerId) && offerPin === offerConnectionPin(row);
+  }
   const scopes = (tokens: EbayTokens, expected: readonly string[]) => {
     const granted = tokens.scopes ?? [...expected];
-    if (!validEbayScopes(expected) || !sameEbayScopes(granted, expected)) throw new EbayError("scopes");
+    if ((!validEbayScopes(expected) && !hasOfferScopes(expected)) || !sameEbayScopes(granted, expected)) throw new EbayError("scopes");
     return [...granted];
   };
   const status = async (owner: string) => {
     ownerIdSchema.parse(owner); const row = await repo.connection(owner); const now = clock().toISOString();
     const state = !row || row.status === "disconnected" ? "not-connected" : row.configHash !== config.fingerprint ? "reconnect" : row.status !== "connected" ? row.status : !row.refreshExpiresAt || row.refreshExpiresAt <= now ? "reconnect" : !row.accessExpiresAt || row.accessExpiresAt <= now ? "expired" : "connected";
     return { environment: "sandbox" as const, state, sellerLabel: state === "not-connected" ? null : row?.sellerLabel ?? null, scopes: row?.scopes ?? [], connectedAt: row?.connectedAt ?? null,
+      offerApprovalAvailable: approved(owner, row),
+      offerAuthorized: !!row && hasOfferScopes(row.scopes),
+      mediaAuthorized: !!row && sameEbayScopes(row.scopes, EBAY_DISCOVERY_SCOPES),
       readinessAuthorized: !!row && ["connected", "expired"].includes(state) && hasEbayReadinessScopes(row.scopes) };
   };
   // Server-only token context binds a readiness read to the exact row/refresh CAS.
@@ -54,12 +68,16 @@ export function createEbayConnectionService(repo: EbayConnectionRepository, gate
     status, accessContext,
     async begin(owner: string, sessionId: string, profile?: EbayAuthorizationProfile, onMediaStateCommitted?: (expiresAt: string) => void) {
       ownerIdSchema.parse(owner); if (!sessionId) throw new EbayError("state");
-      if (profile !== undefined && profile !== "identity" && profile !== "readiness" && profile !== "media-discovery") throw new EbayError("scopes");
+      if (profile !== undefined && profile !== "identity" && profile !== "readiness" && profile !== "media-discovery" && profile !== "existing-offers") throw new EbayError("scopes");
       const existing = await repo.connection(owner);
+      const offers = profile === "existing-offers";
+      if (offers && !approved(owner, existing)) throw new EbayError("conflict");
+      if (existing && hasOfferScopes(existing.scopes)) throw new EbayError("scopes");
       const requested = [...ebayScopesFor(profile ?? (existing && hasEbayReadinessScopes(existing.scopes) ? "readiness" : "identity"))];
       const state = randomBytes(32).toString("base64url"), now = clock();
       const expiresAt = add(now, EBAY_OAUTH_STATE_SECONDS);
-      await repo.begin(owner, hash(sessionId), config.fingerprint, hash(state), now.toISOString(), expiresAt, requested);
+      await repo.begin(owner, hash(sessionId), config.fingerprint, hash(state), now.toISOString(), expiresAt, requested,
+        offers ? existing?.version : undefined);
       if (profile === "media-discovery") {
         // A local observer may arm only after the begin transaction returns.
         try { onMediaStateCommitted?.(expiresAt); } catch { /* best effort */ }
@@ -89,6 +107,7 @@ export function createEbayConnectionService(repo: EbayConnectionRepository, gate
         observeBound(observation, "code-refused");
         throw new EbayError("state");
       }
+      if (hasOfferScopes(row.requestedScopes) && !approved(owner, row)) throw new EbayError("conflict");
       const issuedAt = clock();
       observeBound(observation, "exchange-started");
       let tokens;

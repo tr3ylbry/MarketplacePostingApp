@@ -13,6 +13,14 @@ export async function beginEbayReadinessAuthorization() {
   try { return { ok: true as const, url: await ebayService().begin(session.owner, session.sessionId, "readiness") }; }
   catch (error) { return { ok: false as const, error: safeEbayError(error) }; }
 }
+export async function beginExistingOfferAuthorization(confirmed: boolean) {
+  const session = await requireEbaySession();
+  if (confirmed !== true) return { ok: false as const, error: "Confirm the permission change first." };
+  try {
+    const url = await ebayService().begin(session.owner, session.sessionId, "existing-offers");
+    return { ok: true as const, url };
+  } catch (error) { return { ok: false as const, error: safeEbayError(error) }; }
+}
 export async function disconnectEbay() {
   const session = await requireEbaySession();
   try { await ebayService().disconnect(session.owner); revalidatePath("/settings/integrations/ebay"); return { ok: true as const }; }

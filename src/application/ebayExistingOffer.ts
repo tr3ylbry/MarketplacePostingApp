@@ -53,7 +53,7 @@ export function linkedRevision(snapshot: OfferSnapshot, evidence: unknown) {
   return pin.revision;
 }
 
-function body(reply: OfferReply, status: number) {
+export function offerReplyBody(reply: OfferReply, status: number) {
   if (reply.status !== status || !/^application\/json(?:;\s*charset=utf-8)?$/i.test(reply.mime) ||
       !(reply.bytes instanceof Uint8Array) || reply.bytes.length > 65_536) throw Error();
   return parseCaptureJson(reply.bytes, "safe-integers");
@@ -62,13 +62,13 @@ function body(reply: OfferReply, status: number) {
 export function checkRegistration(reply: OfferReply) {
   z.strictObject({ ...clean, sellerRegistrationCompleted: z.literal(true),
     sellingLimit: z.strictObject({ quantity: z.int().positive() }).optional(),
-  }).parse(body(reply, 200));
+  }).parse(offerReplyBody(reply, 200));
 }
 
 export function checkPrograms(reply: OfferReply) {
   const data = z.strictObject({ ...clean, programs: z.tuple([
     z.strictObject({ programType: z.literal("SELLING_POLICY_MANAGEMENT") }),
-  ]) }).safeParse(body(reply, 200));
+  ]) }).safeParse(offerReplyBody(reply, 200));
   if (!data.success) throw Error();
 }
 
@@ -93,7 +93,7 @@ function exactItem(plan: OfferPlan) {
 }
 
 export function checkExistingItem(plan: OfferPlan, reply: OfferReply) {
-  const item = exactItem(plan).parse(body(reply, 200));
+  const item = exactItem(plan).parse(offerReplyBody(reply, 200));
   // Compare only the strictly parsed fields, including optional allocation
   // and locale. This is an observation, never a provider revision or link.
   return inventoryDigest(JSON.stringify(item));
@@ -105,7 +105,7 @@ export function matchingItems(plan: OfferPlan, seller: string, reply: OfferReply
   const page = z.strictObject({
     sellerKey: z.literal(seller), total: z.int().min(0).max(50),
     items: z.array(z.looseObject({ sku: z.string().min(1).max(50) })).max(50),
-  }).parse(body(reply, 200));
+  }).parse(offerReplyBody(reply, 200));
   const keys = page.items.map(item => item.sku.toLowerCase());
   if (page.total !== keys.length || new Set(keys).size !== keys.length) throw Error();
   return page.items.flatMap(item => {
@@ -116,10 +116,10 @@ export function matchingItems(plan: OfferPlan, seller: string, reply: OfferReply
 }
 
 // Only explicit, complete emptiness. No inference from a 404 or filtered page.
-export function checkNoOffers(reply: OfferReply) { empty.parse(body(reply, 200)); }
-export function createdReference(reply: OfferReply) { return created.parse(body(reply, 201)).offerId; }
+export function checkNoOffers(reply: OfferReply) { empty.parse(offerReplyBody(reply, 200)); }
+export function createdReference(reply: OfferReply) { return created.parse(offerReplyBody(reply, 201)).offerId; }
 export function verifySavedOffer(plan: OfferPlan, id: string, reply: OfferReply) {
-  return matchesUnpublishedOffer(plan, savedOfferId(id), body(reply, 200));
+  return matchesUnpublishedOffer(plan, savedOfferId(id), offerReplyBody(reply, 200));
 }
 
 // Server-side boundary only. No ordinary eBay adapter satisfies this contract.
