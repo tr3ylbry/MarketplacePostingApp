@@ -35,3 +35,21 @@ it("shows only verification or cancellation for a saved reference and stops afte
   expect(screen.queryByText(/private/)).toBeNull();
   expect(screen.queryByRole("button")).toBeNull();
 });
+
+it.each([1, 2])("requires a deliberate choice from %i suggestion(s) before separate confirmation", async count => {
+  const options = [{ id: "one", sku: "MTR-1" }, { id: "two", sku: "MTR-2" }].slice(0, count);
+  const chosen = options[count - 1];
+  const run = vi.fn().mockResolvedValueOnce({ ...card, action: "choose", options })
+    .mockResolvedValueOnce({ ...card, action: "create", sku: chosen.sku, ticket: "confirm", confirmation: "Exclusive use" });
+  render(<SingleSellerReview runAction={run} />);
+  await click(/Check for/);
+  const choices = await screen.findAllByRole("radio");
+  expect(choices).toHaveLength(count);
+  for (const choice of choices) expect(choice).not.toBeChecked();
+  expect(screen.getByRole("button", { name: /Review selected/ })).toBeDisabled();
+  fireEvent.click(screen.getByRole("radio", { name: "SKU " + chosen.sku }));
+  await click(/Review selected/);
+  expect(run.mock.calls[1]).toEqual([{ action: "choose", ticket: card.ticket, option: chosen.id }]);
+  expect(screen.getByRole("button", { name: /Simulate creating/ })).toBeDisabled();
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
+});

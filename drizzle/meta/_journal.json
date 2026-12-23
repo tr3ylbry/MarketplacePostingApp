@@ -120,6 +120,13 @@
       "when": 1798016059438,
       "tag": "0016_verified_offer_sequence",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798024475668,
+      "tag": "0017_selected_inventory_sku",
+      "breakpoints": true
     }
   ]
 }

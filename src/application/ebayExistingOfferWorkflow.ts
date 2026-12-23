@@ -2,11 +2,13 @@ import { randomUUID } from "node:crypto";
 import { sameInventoryBinding } from "./ebayInventoryDecisions";
 import { ownerIdSchema } from "./owner";
 import { inventoryDigest, inventoryHash, type InventoryClaim, type InventoryClaimInput, type InventoryEvidence } from "./ebayInventoryPersistence";
-import { checkExistingItem, checkNoOffers, checkRegistration, checkPrograms, createdReference, linkedRevision, noOfferMedia, offerDigest,
-  verifySavedOffer, type ExistingItemOffers, type SingleSellerOffers, type Guard, type OfferStore, type OfferActor, type OfferSnapshot } from "./ebayExistingOffer";
+import { matchingItems, planForSku, checkExistingItem, checkNoOffers, checkRegistration, checkPrograms, createdReference, linkedRevision, noOfferMedia, offerDigest,
+  verifySavedOffer, type ExistingItemOffers, type SingleSellerOffers, type Guard, type ItemLookup, type OfferStore, type OfferActor, type OfferSnapshot } from "./ebayExistingOffer";
 
 type Review = Readonly<{ action: "create" | "verify"; title: string; sku: string; expiresAt: string }>;
 type Selection = Readonly<{ action: "select"; title: string; sku: string; quantity: 1; expiresAt: string }>;
+type Suggestions = Readonly<{ action: "choose"; title: string; expiresAt: string;
+  options: readonly Readonly<{ id: string; sku: string }>[] }>;
 type Policy = { kind: "managed"; provider: ExistingItemOffers } |
   { kind: "exclusive"; provider: SingleSellerOffers; owner: string; seller: string };
 type Session = () => Promise<OfferActor | null>;
@@ -44,9 +46,10 @@ export function singleSellerOfferWorkflow(store: OfferStore, provider: SingleSel
 
 function offerWorkflow(store: OfferStore, policy: Policy, session: Session) {
   const { provider } = policy;
-  const load = (actor: OfferActor, listingId: string, guard?: Guard) =>
-    store.snapshot(actor, listingId, guard, policy.kind);
+  const load = (actor: OfferActor, listingId: string, guard?: Guard, lookup?: ItemLookup) =>
+    store.snapshot(actor, listingId, guard, policy.kind, lookup);
   const choices = new WeakMap<Selection, Pending>();
+  const catalogs = new WeakMap<Suggestions, { entry: Pending; matches: ReturnType<typeof matchingItems> }>();
   const pending = new WeakMap<Review, Pending>();
 
   async function prepare(listingId: string): Promise<Review | null> {
@@ -72,7 +75,7 @@ function offerWorkflow(store: OfferStore, policy: Policy, session: Session) {
 
   // Recovery skips selection and permits only an explicit read of the saved
   // reference. The policy tag cannot collide with a managed revision (hex).
-  async function inspect(listingId: string, cancellation?: AbortSignal): Promise<Selection | (Review & { action: "verify" }) | null> {
+  async function inspect(listingId: string, cancellation?: AbortSignal): Promise<Selection | Suggestions | (Review & { action: "verify" }) | null> {
     if (policy.kind !== "exclusive" || active >= 2 || cancellation?.aborted) return null;
     const timeout = AbortSignal.timeout(30_000);
     const signal = cancellation ? AbortSignal.any([cancellation, timeout]) : timeout;
@@ -89,11 +92,16 @@ function offerWorkflow(store: OfferStore, policy: Policy, session: Session) {
           binding.environment !== "sandbox" || binding.listingId !== listingId || !live()) return null;
       const revision = "exclusive-item-v1:" + inventoryDigest(JSON.stringify([policy.owner, policy.seller, listingId]));
       const digest = offerDigest(plan, revision);
-      const itemObservation = savedId ? undefined : checkExistingItem(plan,
-        await provider.readItem(Object.freeze({ ...binding }), plan.item.sku, signal));
+      const target = Object.freeze({ ...binding });
+      const candidates = !savedId && policy.provider.listInventory
+        ? matchingItems(plan, policy.seller, await policy.provider.listInventory(target, signal)) : null;
+      if (candidates?.length === 0) return null;
+      const itemObservation = savedId || candidates ? undefined : checkExistingItem(plan,
+        await provider.readItem(target, plan.item.sku, signal));
       const current = await session();
       if (!live() || current?.owner !== actor.owner || current.sessionId !== actor.sessionId) return null;
-      const snapshot = await load(current, listingId);
+      const snapshot = await load(current, listingId, undefined,
+        candidates ? { candidates: candidates.map(item => item.sku) } : undefined);
       const until = Math.min(expires, snapshot.until);
       if (!live() || Math.max(snapshot.now, Date.now()) >= until ||
           initial.predecessors !== snapshot.predecessors || !sameInventoryBinding(binding, snapshot.binding) || offerDigest(snapshot.plan, revision) !== digest ||
@@ -106,6 +114,14 @@ function offerWorkflow(store: OfferStore, policy: Policy, session: Session) {
         pending.set(verification, entry);
         return verification;
       }
+      if (candidates) {
+        const matches = candidates.filter(item => !snapshot.unavailable.includes(item.sku.toLowerCase()));
+        if (!matches.length) return null;
+        const options = Object.freeze(matches.map(({ sku }) => Object.freeze({ id: randomUUID(), sku })));
+        const catalog = Object.freeze({ action: "choose" as const, title: details.title, expiresAt: details.expiresAt, options });
+        catalogs.set(catalog, { entry, matches });
+        return catalog;
+      }
       const choice = Object.freeze({ ...details, quantity: 1 as const, action: "select" as const });
       choices.set(choice, entry);
       return choice;
@@ -113,22 +129,42 @@ function offerWorkflow(store: OfferStore, policy: Policy, session: Session) {
     finally { active--; }
   }
 
+  // Resolve only one member of this server-issued list. Invalidate all
+  // siblings together, even if the submitted option is invalid.
+  function resolveChoice(choice: Selection | Suggestions, option?: string): Pending | undefined {
+    if (choice.action === "select") {
+      const entry = choices.get(choice);
+      choices.delete(choice);
+      return option === undefined ? entry : undefined;
+    }
+    const catalog = catalogs.get(choice);
+    catalogs.delete(choice);
+    if (!catalog) return;
+    const match = catalog.matches[choice.options.findIndex(item => item.id === option)];
+    if (!match) return;
+    const { entry } = catalog;
+    const plan = planForSku(entry.snapshot.plan, match.sku);
+    return { ...entry, snapshot: { ...entry.snapshot, plan },
+      itemObservation: match.digest, digest: offerDigest(plan, entry.revision) };
+  }
+
   // Explicit selection is separate from accepting the residual race. Neither
   // the display data nor a copy of either object can authorize dispatch.
-  async function select(choice: Selection) {
-    const entry = choices.get(choice);
-    choices.delete(choice);
+  async function select(choice: Selection | Suggestions, option?: string) {
+    const entry = resolveChoice(choice, option);
     if (!entry || !entry.itemObservation || entry.snapshot.savedId) return null;
     try {
       const { binding } = entry.snapshot;
       const actor = await session();
       if (actor?.owner !== binding.ownerId || actor.sessionId !== entry.sessionId) return null;
-      const next = await load(actor, binding.listingId);
+      const sku = entry.snapshot.plan.item.sku;
+      const next = await load(actor, binding.listingId, undefined, { sku });
+      const until = Math.min(next.until, Date.parse(choice.expiresAt));
       if (next.predecessors !== entry.snapshot.predecessors || !sameInventoryBinding(binding, next.binding) || next.savedId ||
           offerDigest(next.plan, entry.revision) !== entry.digest || performance.now() >= entry.deadline ||
-          Math.max(Date.now(), next.now) >= Math.min(next.until, Date.parse(choice.expiresAt))) return null;
-      const review = Object.freeze({ ...choice, action: "create" as const,
-        expiresAt: new Date(Math.min(next.until, Date.parse(choice.expiresAt))).toISOString(),
+          Math.max(Date.now(), next.now) >= until) return null;
+      const review = Object.freeze({ title: choice.title, sku, quantity: 1 as const, action: "create" as const,
+        expiresAt: new Date(until).toISOString(),
         confirmation: "I have exclusive use of this seller. Create one unpublished US fixed-price offer for this item. Another client could still change it or create a duplicate. A draft may remain." });
       pending.set(review, entry);
       return review;
@@ -153,7 +189,7 @@ function offerWorkflow(store: OfferStore, policy: Policy, session: Session) {
     async function current(guard?: Guard) {
       const actor = await session();
       if (!actor || actor.owner !== binding.ownerId || actor.sessionId !== sessionId) throw Error();
-      const next = await load(actor, listingId, guard);
+      const next = await load(actor, listingId, guard, policy.kind === "exclusive" ? { sku: plan.item.sku } : undefined);
       if (next.predecessors !== snapshot.predecessors || !sameInventoryBinding(next.binding, binding) || next.savedId !== savedId ||
           offerDigest(next.plan, revision) !== digest || (savedId && next.intent !== digest)) throw Error();
       check(next.now, next.until);
@@ -178,7 +214,7 @@ function offerWorkflow(store: OfferStore, policy: Policy, session: Session) {
       };
       if (policy.kind === "exclusive" && (!savedId || snapshot.predecessors !== null)) {
         if (snapshot.predecessors === null) throw Error();
-        claim = await store.inventory.claimOffer(input, snapshot.predecessors);
+        claim = await store.inventory.claimOffer(input, snapshot.predecessors, plan.item.sku);
       } else {
         claim = await store.inventory.claim(input);
       }

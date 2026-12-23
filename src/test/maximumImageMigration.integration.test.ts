@@ -23,7 +23,7 @@ it("upgrades populated primary history from 0013 without rewriting it, then repe
   let isolated: Awaited<ReturnType<typeof disposableVerificationDatabase>> | undefined;
   try {
     const journal=JSON.parse(await readFile("drizzle/meta/_journal.json","utf8"));
-    expect(journal.entries).toHaveLength(17);
+    expect(journal.entries).toHaveLength(18);
     const old={...journal,entries:journal.entries.slice(0,14)};
     await mkdir(join(folder,"meta")); await writeFile(join(folder,"meta/_journal.json"),JSON.stringify(old));
     for(const entry of old.entries) await copyFile("drizzle/"+entry.tag+".sql",join(folder,entry.tag+".sql"));
@@ -55,7 +55,7 @@ it("upgrades populated primary history from 0013 without rewriting it, then repe
     expect(priorJournal).toHaveLength(14);
     await migrate(db,{migrationsFolder:"drizzle"});
     const after=(await pool.query("SELECT hash,created_at FROM drizzle.__drizzle_migrations ORDER BY created_at")).rows;
-    expect(after.slice(0,14)).toEqual(priorJournal); expect(after).toHaveLength(17);
+    expect(after.slice(0,14)).toEqual(priorJournal); expect(after).toHaveLength(18);
     const committed=readMigrationFiles({migrationsFolder:"drizzle"});
     expect(after.map(x=>({hash:x.hash,when:Number(x.created_at)}))).toEqual(committed.map(x=>({hash:x.hash,when:x.folderMillis})));
     expect(await snapshot()).toBe(before);

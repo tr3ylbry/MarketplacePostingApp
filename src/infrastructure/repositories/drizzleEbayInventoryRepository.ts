@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { ownerIdSchema } from "../../application/owner";
+import { selectableSku } from "../../application/ebayExistingOffer";
 import { ebaySku } from "../../application/ebayPreparationMapping";
 import { inventoryClaimInput, inventoryClaimSchema, inventoryDigest, inventoryId, inventoryIntentSchema,
   INVENTORY_LEASE_MS, InventoryPersistenceError, normalizeInventoryEvidence,
@@ -74,23 +75,24 @@ export class DrizzleEbayInventoryRepository {
 
   // Internal existing-item offer path only. Ordinary Inventory callers
   // cannot opt in through their claim payload. SQL checks the sequence again.
-  async claimOffer(input: InventoryClaimInput, count: number) {
-    if (input.operation === "cleanup" || !Number.isSafeInteger(count) || count < 0) {
+  async claimOffer(input: InventoryClaimInput, count: number, sku = ebaySku(input.listingId)) {
+    if (!selectableSku(sku, ebaySku(input.listingId)) || input.operation === "cleanup" || !Number.isSafeInteger(count) || count < 0) {
       throw new InventoryPersistenceError("invalid");
     }
-    return this.reserve(input, count);
+    return this.reserve(input, count, sku);
   }
 
-  private async reserve(input: InventoryClaimInput, offerPredecessors: number | null): Promise<InventoryClaim> {
+  private async reserve(input: InventoryClaimInput, offerPredecessors: number | null, selectedSku?: string): Promise<InventoryClaim> {
     return this.protect(async () => {
       const value = inventoryClaimInput.parse(input), token = randomUUID();
       return this.db.transaction(async tx => {
         const connection = await context(tx, value), seller = connection.sellerId!; await sellerGuard(tx, seller);
-        let [resource] = await tx.select().from(resources).where(and(eq(resources.environment, "sandbox"), eq(resources.sellerKey, seller), eq(resources.sku, ebaySku(value.listingId)))).for("update");
+        const sku = selectedSku ?? ebaySku(value.listingId);
+        let [resource] = await tx.select().from(resources).where(and(eq(resources.environment, "sandbox"), eq(resources.sellerKey, seller), eq(resources.sku, sku))).for("update");
         if (resource && (resource.ownerId !== value.ownerId || resource.historicalListingId !== value.listingId || resource.retiredAt || !resource.currentListingId || !resource.currentConnectionId)) throw new InventoryPersistenceError("blocked");
         if (!resource) {
           const createdAt = (await wallTime(tx)).toISOString();
-          [resource] = await tx.insert(resources).values({ id: randomUUID(), ownerId: value.ownerId, sellerKey: seller, sku: ebaySku(value.listingId),
+          [resource] = await tx.insert(resources).values({ id: randomUUID(), ownerId: value.ownerId, sellerKey: seller, sku,
             historicalListingId: value.listingId, currentListingId: value.listingId, currentConnectionId: value.connectionId,
             createdAt, reviewDueAt: createdAt }).returning(); // SQL computes calendar review dates.
         }
