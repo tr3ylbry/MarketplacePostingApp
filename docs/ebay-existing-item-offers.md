@@ -4,11 +4,11 @@ V1 stays local. The eBay review shows a **saved history** message for the signed
 
 ## Why there is no item write
 
-An Inventory Item PUT can replace the item at a SKU. Even an empty lookup leaves time for another client to write. This workflow has **no item create, update or delete operation**. It also has no offer replacement, cleanup, publication, token refresh, photo or retry operation. New local drafts without an independently established item link stay in preview.
+An Inventory Item PUT can replace the item at a SKU. Even an empty lookup leaves time for another client to write. This workflow has **no item create, update or delete operation**. It also has no offer replacement, cleanup, publication, token refresh, photo or retry operation. There is no way to make a missing item eligible by writing it.
 
 The [existing-item service](../src/application/ebayExistingOfferWorkflow.ts) is separate from the older isolated browser simulation, which can insert new items into a test schema. The [dedicated seller observation](v1-readiness.md#ebay-acceptance-and-limits) did not authorize adoption of any item or an exception for HTTP 404. No previous attempt or identifier is imported.
 
-## Two explicit actions
+## Managed-item policy
 
 1. **Create an unpublished offer.** The server derives a minimal offer from an owned, saved draft with eBay selected. Require a live session and Sandbox connection, no refresh in progress, current configuration and the exact base, account-read and inventory scopes. No normal connection flow requests this combination. A trusted local source must independently link the owner, listing, seller, SKU and specific item revision. Neither the title nor a matching SKU proves that link.
 2. **Verify the recorded offer.** After a clean HTTP 201 and local acknowledgement, a separate review can read only the saved ID. The user can sign back in as the same owner after process loss. The listing, item revision, seller, connection, configuration and grant must still match. Require the [exact unpublished response](ebay-disposable-offer-operator.md#verify-the-recorded-offer). A verified result describes one observation in time. No association, ownership or new write permission follows.
@@ -17,15 +17,26 @@ Before creation, require completed registration, no reported zero selling limit,
 
 The [provider contract](../src/application/ebayExistingOffer.ts) requires a single conditional creation against the same item revision, with no related offers, listings or groups at the moment of creation. The fake can enforce this. The project has **no evidence of an equivalent eBay guarantee**. An adapter may not translate the condition to a read followed by an unconditional POST. Do not enable a real sender or offer grants on this evidence.
 
+## Single-seller V1 policy (offline)
+
+The separate `singleSellerOfferWorkflow` permits an explicit selection in place of a managed link **only for an independently pinned owner and one Sandbox seller**. The server supplies that pair before inspection. A different connection cannot choose the pin. This policy is never a fallback from the managed workflow.
+
+1. **Inspect** the one existing item at the saved draft’s server-derived SKU. An arbitrary item from the seller’s catalog cannot be selected. Require the exact title and one unit. A missing item stops the review. No previous test SKU or remote ID is imported.
+2. **Select** that exact candidate. **Confirm** exclusive use separately after reviewing the SKU, title, quantity, US fixed-price format and risk of a duplicate or leftover draft. The [offline panel](../src/features/ebay/SingleSellerReview.tsx) exercises these prompts in component tests only. The [server review](../src/application/ebaySingleSellerReview.ts) issues separate, short-lived, one-use tickets for these steps. It keeps at most 32 outstanding reviews per instance. A ticket cannot bypass the owner, session, listing or deadline checks. Neither the item body nor a caller-supplied SKU is accepted.
+3. **Recheck** seller readiness, the full strictly validated item including any optional allocation and locale, the unfiltered empty offer collection and explicit absence of groups and listings. Unknown coverage stops. The fake supplies normalized relationship evidence. Missing fields in a real item response would not establish that evidence. Commit the creation intent and check current authorization under lock before one offer POST.
+4. **Recover** only from a clean saved ID, using a new review and one exact unpublished read. The single-seller intent binds the planned item and offer to a distinct policy tag, owner, seller and listing. Its tag cannot be a managed revision. Neither policy can resume the other’s creation. The saved ID allows no inventory operation.
+
+Exclusive use is a human undertaking. The last checks cannot prevent an external client from changing the item or creating a duplicate just before the POST. The simulated race test deliberately allows two remote drafts and verifies the workflow reports only a saved reference. Selection and matching fields establish neither ownership nor uniqueness.
+
 ## History and failure behavior
 
-The [repository](../src/infrastructure/repositories/drizzleEbayExistingOffer.ts) uses the [existing Inventory history](ebay-inventory-persistence.md). A fresh initial-stage attempt fences only this offer creation. Its payload digest includes a profile tag, both planned records and the independent revision. The separate empty-media marker distinguishes it from item writes. An existing item intent cannot be reused. Verification consumes its own inspect claim. No migration or new retention rule is needed.
+The [repository](../src/infrastructure/repositories/drizzleEbayExistingOffer.ts) uses the [existing Inventory history](ebay-inventory-persistence.md). A fresh initial-stage attempt fences only this offer creation. Its payload digest includes both planned records and either the independent revision or the single-seller policy binding. The separate empty-media marker distinguishes it from item writes. An existing item intent cannot be reused. Verification consumes its own inspect claim. No migration or new retention rule is needed.
 
 Reviews are one-use and process-local, at most five minutes. Confirmations have a 30-second work budget and two shared slots held through settlement. Each step checks the exact owner and session. The final check takes listing, connection, seller, resource, attempt and session locks before sampling database wall time. The existing 60-second claim lease and earlier deadlines still win. Provider work stays outside transactions.
 
 | Local evidence | Next action |
 | --- | --- |
-| No link or missing context | Keep the preview. Never stage an item to satisfy this check. |
+| No eligible selection or link, or missing context | Keep the preview. Never stage an item to satisfy this check. |
 | Review cancelled, expired or stale | No automatic retry. A consumed claim may require private review. |
 | Creation intent without a reliable acknowledgement | Treat the offer as possibly created. Do not search by similarity, recreate or infer absence. |
 | One timely, saved 201 | Review the saved ID only. Cancellation after dispatch can leave an acknowledged ID without success being reported. |
@@ -36,11 +47,11 @@ The conservative seller hold also blocks additional writes for other drafts. No 
 
 ## Before live use
 
-Agree on an independent item-link source and the external concurrency boundary. Require documented conditional creation or separately review a specific residual-risk policy for competing edits and duplicate drafts. Decide how to disposition holds and recover ambiguous creations. A separate grant, transport, authenticated review interface and bounded execution approval would still be needed. Keep normal writes disabled until then.
+The single-seller decision covers offline work only. For a live single-seller run, verify the independently configured seller, an eligible existing SKU and a source of complete competition evidence. Resolve ambiguous empty results such as 404/25713 separately. Require explicit acceptance of the external race and possible leftover draft. The managed path still needs an independent item link and provider-side conditional creation. Both paths need a hold and recovery decision, exact grant, bounded transport, authenticated UI wiring and separate execution approval. Keep normal writes disabled.
 
 Run the focused tests in the [isolated test environment](../README.md#validation).
 
 ```sh
-npm test -- src/application/ebayExistingOffer.test.ts src/test/offerProbe.test.ts
+npm test -- src/application/ebayExistingOffer.test.ts src/test/offerProbe.test.ts src/features/ebay/SingleSellerReview.test.tsx
 npm run test:integration -- src/infrastructure/repositories/ebayExistingOffer.integration.test.ts
 ```

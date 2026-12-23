@@ -4,8 +4,9 @@ import { testUtils } from "better-auth/plugins";
 import { eq, sql } from "drizzle-orm";
 import { authOptions } from "../../auth/options";
 import { EBAY_SCOPES } from "../../application/ebayConnection";
-import { existingOfferWorkflow } from "../../application/ebayExistingOfferWorkflow";
+import { existingOfferWorkflow, singleSellerOfferWorkflow } from "../../application/ebayExistingOfferWorkflow";
 import { inventoryDigest, normalizeInventoryEvidence } from "../../application/ebayInventoryPersistence";
+import { singleSellerReview } from "../../application/ebaySingleSellerReview";
 import { ebaySku } from "../../application/ebayPreparationMapping";
 import { disposableInventoryDatabase } from "../../test/disposableInventoryDatabase";
 import { listingFixture } from "../../test/fixtures";
@@ -343,4 +344,198 @@ it("never uses a different offer ID when the original cannot be read", async () 
   expect(f.provider.readAllOffers).toHaveBeenCalledTimes(1);
   expect(f.provider.createIfUnchanged).toHaveBeenCalledTimes(1);
   expect(await f.prepare()).toBeNull();
+});
+
+async function exclusiveFixture() {
+  const f = await fixture();
+  const pin = { ownerId: f.owner, sellerKey: f.seller };
+  const provider = {
+    registration: f.provider.registration, programs: f.provider.programs,
+    readItem: f.provider.readItem, readOffer: f.provider.readOffer,
+    inspectCompetition: vi.fn(async (): Promise<{
+      offers: ReturnType<typeof json>; groups: "none" | "unknown"; listings: "none" | "present";
+    }> => ({ offers: json({ total: 0, offers: [] }), groups: "none", listings: "none" })),
+    createUnpublished: vi.fn(async () => json({ offerId: f.offer.offerId }, 201)),
+  };
+  const start = () => singleSellerOfferWorkflow(new DrizzleExistingOfferStore(f.db, config), provider, f.session, pin);
+  const flow = singleSellerOfferWorkflow(f.store, provider, f.session, pin);
+  const inspect = () => flow.inspect(f.listing.id);
+  const choice = async () => {
+    const candidate = await inspect();
+    if (candidate?.action !== "select") throw Error("Expected one existing item");
+    return candidate;
+  };
+  const select = async () => {
+    const review = await flow.select(await choice());
+    if (!review) throw Error("Expected a separate confirmation");
+    return review;
+  };
+  return { ...f, pin, exclusive: provider, flow, start, inspect, choice, select };
+}
+
+describe("single-seller V1 with explicit selection and no inventory writer", () => {
+  it("requires a one-use item choice and separate confirmation, then permits only saved-ID recovery", async () => {
+    const f = await exclusiveFixture();
+    const choice = await f.choice();
+    expect(choice).toMatchObject({ sku: f.item.sku, title: f.listing.title, quantity: 1 });
+    expect(await f.flow.select({ ...choice })).toBeNull();
+    expect(await f.start().select(choice)).toBeNull();
+    const review = (await f.flow.select(choice))!;
+    expect(review.confirmation).toContain("exclusive");
+    expect(review.confirmation).toContain("duplicate");
+    expect(await f.flow.select(choice)).toBeNull();
+    for (const value of [f.seller, f.owner, f.offer.offerId]) expect(JSON.stringify(review)).not.toContain(value);
+    expect((await f.flow.confirm({ ...review })).state).toBe("blocked");
+    expect(f.exclusive.createUnpublished).not.toHaveBeenCalled();
+    expect(await f.evidence()).toHaveLength(0);
+    expect(await f.flow.confirm(review)).toMatchObject({ state: "reference-saved", canRetry: false, ownership: "unproven" });
+    expect((await f.flow.confirm(review)).state).toBe("blocked");
+    const target = expect.objectContaining({ sellerKey: f.seller, ownerId: f.owner, environment: "sandbox" });
+    expect(f.exclusive.readItem).toHaveBeenCalledTimes(2);
+    expect(f.exclusive.readItem).toHaveBeenCalledWith(target, f.item.sku, expect.any(AbortSignal));
+    expect(f.exclusive.inspectCompetition).toHaveBeenCalledWith(target, f.item.sku, expect.any(AbortSignal));
+    expect(f.exclusive.createUnpublished).toHaveBeenCalledWith(target, f.payload, expect.any(AbortSignal));
+    expect(f.provider.createIfUnchanged).not.toHaveBeenCalled();
+    expect(f.provider.managedLink).not.toHaveBeenCalled();
+    expect(await f.prepare()).toBeNull();
+    await f.login();
+    const restart = f.start();
+    const verification = await restart.inspect(f.listing.id);
+    if (verification?.action !== "verify") throw Error("No saved reference");
+    expect((await restart.confirm(verification)).state).toBe("observed-unpublished");
+    expect(f.exclusive.readOffer).toHaveBeenCalledWith(target, f.offer.offerId, expect.any(AbortSignal));
+    expect(await f.inspect()).toBeNull();
+    expect(f.exclusive.createUnpublished).toHaveBeenCalledTimes(1);
+    expect(f.exclusive.readItem).toHaveBeenCalledTimes(2);
+    expect(await existingOfferHistory(f.db, f.owner, f.listing.id)).toBe("observed");
+    expect(await f.store.inventory.projection(f.owner, f.listing.id)).toMatchObject({ hold: "seller", canStage: false, canDelete: false });
+  });
+
+  it.each(["owner", "seller", "other-session", "changed-listing", "missing", "other-sku", "other-title"])(
+    "refuses selection for %s", async kind => {
+      const f = await exclusiveFixture();
+      if (kind === "owner" || kind === "seller") {
+        if (kind === "owner") f.pin.ownerId = randomUUID();
+        else f.pin.sellerKey = inventoryDigest("another");
+        const wrong = f.start();
+        Object.assign(f.pin, { ownerId: f.owner, sellerKey: f.seller });
+        expect(await wrong.inspect(f.listing.id)).toBeNull();
+        expect(f.exclusive.readItem).not.toHaveBeenCalled();
+      } else if (kind === "other-session" || kind === "changed-listing") {
+        const choice = await f.choice();
+        if (kind === "other-session") await f.login();
+        else await f.pool.query("UPDATE listings SET title='Changed' WHERE id=$1", [f.listing.id]);
+        expect(await f.flow.select(choice)).toBeNull();
+      } else {
+        f.exclusive.readItem.mockResolvedValue(kind === "missing" ? json({}, 404) :
+          json({ ...f.item, ...kind === "other-sku" ? { sku: "other" } : { product: { title: "Similar" } } }));
+        expect(await f.inspect()).toBeNull();
+      }
+      expect(f.exclusive.createUnpublished).not.toHaveBeenCalled();
+      expect(await f.evidence()).toHaveLength(0);
+    });
+
+  it.each(["quantity", "allocation", "offer", "group", "listing", "25713", "partial", "cancel", "connection"])(
+    "stops on %s at the last checks without falling back or repeating", async kind => {
+      const f = await exclusiveFixture(), stop = new AbortController();
+      const review = await f.select();
+      if (kind === "quantity" || kind === "allocation") {
+        f.exclusive.readItem.mockResolvedValue(json({ ...f.item, availability: {
+          shipToLocationAvailability: { quantity: kind === "quantity" ? 2 : 1 },
+        } }));
+      }
+      f.exclusive.inspectCompetition.mockImplementation(async () => {
+        if (kind === "cancel") stop.abort();
+        if (kind === "connection") await f.db.update(schema.ebayConnections).set({ version: randomUUID() })
+          .where(eq(schema.ebayConnections.ownerId, f.owner));
+        return {
+          offers: kind === "offer" ? json({ total: 1, offers: [f.offer] }) :
+            kind === "25713" ? json({ errors: [{ errorId: 25713 }] }, 404) :
+            kind === "partial" ? json({ offers: [] }) : json({ offers: [], total: 0 }),
+          groups: kind === "group" ? "unknown" : "none",
+          listings: kind === "listing" ? "present" : "none",
+        };
+      });
+      expect((await f.flow.confirm(review, stop.signal)).state).toBe("needs-review");
+      expect(f.exclusive.createUnpublished).not.toHaveBeenCalled();
+      expect(f.provider.createIfUnchanged).not.toHaveBeenCalled();
+      expect(await f.inspect()).toBeNull();
+    });
+
+  it("never adopts an offer created under the managed-item policy", async () => {
+    const f = await exclusiveFixture();
+    expect((await f.run()).state).toBe("reference-saved");
+    expect(await f.inspect()).toBeNull();
+    expect(f.exclusive.readOffer).not.toHaveBeenCalled();
+  });
+
+  it("serializes distinct confirmations and preserves a lost response across restart", async () => {
+    const f = await exclusiveFixture();
+    const first = await f.select(), second = await f.select();
+    f.exclusive.createUnpublished.mockImplementation(async () => { throw Error("lost response"); });
+    await Promise.all([first, first, second].map(review => f.flow.confirm(review)));
+    expect(f.exclusive.createUnpublished).toHaveBeenCalledTimes(1);
+    expect(await f.start().inspect(f.listing.id)).toBeNull();
+    expect(await existingOfferHistory(f.db, f.owner, f.listing.id)).toBe("review");
+  });
+
+  it("records only a reference even if another client creates an offer after the final read", async () => {
+    const f = await exclusiveFixture();
+    f.exclusive.createUnpublished.mockImplementation(async () => {
+      f.remote.offers = 2;
+      return json({ offerId: f.offer.offerId }, 201);
+    });
+    expect(await f.flow.confirm(await f.select())).toMatchObject({ state: "reference-saved", canRetry: false,
+      ownership: "unproven", canPublish: false, canDelete: false, canReplace: false });
+    expect(f.remote.offers).toBe(2);
+    expect((await f.inspect())?.action).toBe("verify");
+    expect(f.exclusive.createUnpublished).toHaveBeenCalledTimes(1);
+  });
+});
+
+it("requires distinct expiring server tickets through selection, explicit creation and saved-ID recovery", async () => {
+  const f = await exclusiveFixture();
+  const route = singleSellerReview(f.flow);
+  const run = (input: unknown) => route(f.listing.id, input);
+  const item = await run({ action: "inspect" });
+  if (item.action !== "select") throw Error();
+  const select = { action: "select", ticket: item.ticket };
+  expect(await route(randomUUID(), select)).toMatchObject({ outcome: "blocked" });
+  expect(await run({ ...select, sku: f.item.sku })).toMatchObject({ outcome: "blocked" });
+  const review = await run(select);
+  if (review.action !== "create") throw Error();
+  expect(review.ticket).not.toBe(item.ticket);
+  expect(await run(select)).toMatchObject({ outcome: "blocked" });
+  const create = { action: "create", ticket: review.ticket, exclusive: true };
+  expect(await run({ ...create, exclusive: false })).toMatchObject({ outcome: "blocked" });
+  expect(await run({ ...create, ownerId: f.owner })).toMatchObject({ outcome: "blocked" });
+  expect(f.exclusive.createUnpublished).not.toHaveBeenCalled();
+  const outcomes = await Promise.all([run(create), run(create)]);
+  expect(outcomes).toContainEqual({ action: "done", outcome: "reference-saved" });
+  expect(outcomes).toContainEqual({ action: "done", outcome: "blocked" });
+  await f.login();
+  const restart = singleSellerReview(f.start());
+  const recovery = await restart(f.listing.id, { action: "inspect" });
+  if (recovery.action !== "verify") throw Error();
+  expect(JSON.stringify(recovery)).not.toContain(f.offer.offerId);
+  expect(await restart(f.listing.id, { action: "verify", ticket: recovery.ticket }))
+    .toEqual({ action: "done", outcome: "observed-unpublished" });
+  expect(f.exclusive.createUnpublished).toHaveBeenCalledTimes(1);
+});
+
+it.each(["cancel", "wrong-step", "expiry", "session"])("refuses a ticket after %s", async kind => {
+  const f = await exclusiveFixture();
+  const route = singleSellerReview(f.flow);
+  const run = (input: unknown) => route(f.listing.id, input);
+  const item = await run({ action: "inspect" });
+  if (item.action !== "select") throw Error();
+  const review = await run({ action: "select", ticket: item.ticket });
+  if (review.action !== "create") throw Error();
+  const ticket = review.ticket;
+  if (kind === "expiry") vi.spyOn(Date, "now").mockReturnValue(Date.parse(review.expiresAt));
+  if (kind === "session") await f.login();
+  if (kind === "cancel") expect(await run({ action: "cancel", ticket })).toMatchObject({ outcome: "cancelled" });
+  if (kind === "wrong-step") expect(await run({ action: "verify", ticket })).toMatchObject({ outcome: "blocked" });
+  expect(await run({ action: "create", ticket, exclusive: true })).toMatchObject({ outcome: "blocked" });
+  expect(f.exclusive.createUnpublished).not.toHaveBeenCalled();
 });

@@ -25,7 +25,7 @@ export interface OfferStore {
 }
 
 // Distinguish the one offer POST from any item or media operation. The digest
-// includes the independently linked item's revision, not just the proposed SKU.
+// binds the independent revision or the distinct single-seller selection policy.
 export const noOfferMedia = inventoryDigest("existing-item-offer-v1:no-media");
 export function offerDigest(plan: OfferPlan, revision: string) {
   return inventoryDigest(JSON.stringify(["existing-item-offer-v1", plan.item, plan.offer, revision]));
@@ -70,12 +70,15 @@ export function checkPrograms(reply: OfferReply) {
 }
 
 export function checkExistingItem(plan: OfferPlan, reply: OfferReply) {
-  z.strictObject({
+  const item = z.strictObject({
     sku: z.literal(plan.item.sku), locale: z.enum(["en-US", "en_US"]).optional(),
     product: z.strictObject({ title: z.literal(plan.item.fields.product.title) }),
     availability: z.strictObject({ shipToLocationAvailability: singleUnitShipping }),
     ...clean,
   }).parse(body(reply, 200));
+  // Compare only the strictly parsed fields, including optional allocation
+  // and locale. This is an observation, never a provider revision or link.
+  return inventoryDigest(JSON.stringify(item));
 }
 
 // Only explicit, complete emptiness. No inference from a 404 or filtered page.
@@ -97,4 +100,15 @@ export interface ExistingItemOffers {
   readAllOffers(binding: Readonly<InventoryBinding>, sku: string, signal: AbortSignal): Promise<OfferReply>;
   createIfUnchanged(binding: Readonly<InventoryBinding>, revision: string, offer: OfferPlan["offer"], signal: AbortSignal): Promise<OfferReply>;
   readOffer(binding: Readonly<InventoryBinding>, id: string, signal: AbortSignal): Promise<OfferReply>;
+}
+
+// A distinct, non-atomic policy. No inventory writer, caller-selected SKU,
+// managed link, or general-purpose offer writer is part of this boundary.
+export interface SingleSellerOffers extends Pick<ExistingItemOffers, "registration" | "programs" | "readItem" | "readOffer"> {
+  inspectCompetition(binding: Readonly<InventoryBinding>, sku: string, signal: AbortSignal): Promise<{
+    offers: OfferReply;
+    groups: "none" | "present" | "unknown";
+    listings: "none" | "present" | "unknown";
+  }>;
+  createUnpublished(binding: Readonly<InventoryBinding>, offer: OfferPlan["offer"], signal: AbortSignal): Promise<OfferReply>;
 }
