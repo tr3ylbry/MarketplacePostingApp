@@ -62,7 +62,7 @@ export async function launch(args: string[]) {
   const verify = () => assertCheckout(pins.head, [
     "scripts/unpublished-offer.ts","scripts/offer-probe/launch.ts","scripts/offer-probe/workflow.ts",
     "scripts/offer-probe/contract.ts","scripts/offer-probe/journal.ts","scripts/offer-probe/transport.ts",
-    "scripts/offer-probe/shipping.ts","src/application/ebayCaptureReport.ts",
+    "src/application/ebaySingleUnitShipping.ts","src/application/ebayCaptureReport.ts",
     "src/application/ebayOfferReadback.ts","src/application/ebayUnpublishedOffer.ts",
     "scripts/offer-probe/browser.ts","scripts/reviewed-checkout.ts","package-lock.json","drizzle/meta/_journal.json",
   ], pins);

@@ -8,6 +8,8 @@ Open a saved local draft, choose **Prepare eBay review**, then expand **View ite
 
 The [local plan](../src/application/ebayUnpublishedOffer.ts) separates the proposed item from the offer. It creates no remote ID, local publication row or write authorization. It never reads image bytes. The [full Inventory planner](ebay-inventory-planner.md) still enforces its original media checks. This preview cannot satisfy or bypass those checks. The metadata review below remains an independent way to check a more complete listing.
 
+The [existing-item offer workflow](ebay-existing-item-offers.md) adds local history and tests the server-side creation and recovery rules with a conditional fake. The ordinary app has no marketplace sender for this workflow.
+
 ### Creation versus publication
 
 Public documentation reviewed December 21, 2026. These are documented requirements and project choices. The [subsequent dedicated test](v1-readiness.md#ebay-acceptance-and-limits) verified one unpublished offer.

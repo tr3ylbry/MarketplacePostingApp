@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser } from "../../../../auth/session";
 import { listingService } from "../../../../application/server";
-import { ebayService } from "../../../../application/ebayServer";
+import { ebayService, offerHistory } from "../../../../application/ebayServer";
 import { safeEbayError } from "../../../../application/ebayConnection";
 import { UnpublishedOfferPreview } from "../../../../features/ebay/UnpublishedOfferPreview";
 import { EbayPreparation } from "../../../../features/ebay/EbayPreparation";
@@ -40,7 +40,7 @@ export default async function EbayPreparationPage({ params }: { params: Promise<
     </section>;
   }
   return <div className="panel-stack">
-    <UnpublishedOfferPreview listing={listing} />
+    <UnpublishedOfferPreview listing={listing} history={await offerHistory(user.id, listing.id)} />
     {preparation}
   </div>;
 }
