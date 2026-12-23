@@ -40,7 +40,8 @@ export function emptyCapture(outcome: CaptureReport["outcome"], status: number |
 }
 // Validate budgets BEFORE recursive parsing/copying. Detect duplicate decoded
 // keys at every depth, including escaped spellings, before JSON.parse loses them.
-function boundedJson(text: string): unknown {
+type NumberPolicy = "json" | "safe-integers";
+function boundedJson(text: string, numbers: NumberPolicy): unknown {
   let at=0, tokens=0;
   function space(){while (" \t\r\n".includes(text[at]??"\0")) at++;}
   function string(){const start=at++;for(;at<text.length;at++){if(text[at]==="\\"){at++;continue;}if(text[at]==='"'){at++;if(at-start>8194)throw Error("json");return JSON.parse(text.slice(start,at)) as string;}}throw Error("json");}
@@ -52,16 +53,21 @@ function boundedJson(text: string): unknown {
     }
     const literal=/(?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/y;
     literal.lastIndex=at;const token=literal.exec(text);if(!token)throw Error("json");at=literal.lastIndex;
+    // Check the token before JSON.parse can round a fraction to 1 or underflow to 0.
+    if (numbers === "safe-integers" && /^[-0-9]/.test(token[0])) {
+      const number = Number(token[0]);
+      if (!Number.isSafeInteger(number) || String(number) !== token[0]) throw Error("json");
+    }
   }
   value(0);space();if(at!==text.length)throw Error("json");return JSON.parse(text);
 }
 /** Shared bounded parser. Parsed data is not response provenance or authority. */
-export function parseCaptureJson(bytes: Uint8Array): unknown {
+export function parseCaptureJson(bytes: Uint8Array, numbers: NumberPolicy = "json"): unknown {
   if (bytes.byteLength > CAPTURE_BODY_BYTES) throw Error("body");
   let text: string;
   try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
   catch { throw Error("encoding"); }
-  return boundedJson(text);
+  return boundedJson(text, numbers);
 }
 export function inspectCapture(status:number, rawHeaders:readonly string[], bytes:Uint8Array):CaptureReport {
   let report=emptyCapture("captured",status);

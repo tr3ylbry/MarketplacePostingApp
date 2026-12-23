@@ -1,24 +1,22 @@
 import { z } from "zod";
+import { matchesUnpublishedOffer } from "../../application/ebayOfferReadback";
 import { inventoryId } from "../../application/ebayInventoryPersistence";
 import type { planUnpublishedOffer } from "../../application/ebayUnpublishedOffer";
 
 type Plan = Extract<ReturnType<typeof planUnpublishedOffer>, { issue: null }>;
 
-// Strict synthetic observations only. These are not raw eBay response schemas.
-// E.g. any listing details, warnings or extra references require review.
+// The fake uses a UUID, not the operator's decimal reference. Preserve its
+// separate HTTP status and pass every remaining response key to the same check.
 const creation = z.strictObject({ status: z.literal(201), offerId: inventoryId });
-const observation = z.strictObject({
-  status: z.literal(200), offerId: inventoryId, sku: z.string().max(50),
-  marketplaceId: z.literal("EBAY_US"), format: z.literal("FIXED_PRICE"),
-  offerStatus: z.literal("UNPUBLISHED"),
-});
+function matches(plan: Plan, id: string, reply: unknown) {
+  if (!reply || typeof reply !== "object" || Array.isArray(reply)) return false;
+  const { status, offerStatus, ...fields } = reply as Record<string, unknown>;
+  return status === 200 && matchesUnpublishedOffer(plan, id, { ...fields, status: offerStatus });
+}
 
 export function compareFakeUnpublishedOffer(plan: Plan, created: unknown, readback: unknown) {
   const id = creation.safeParse(created);
-  const read = observation.safeParse(readback);
-  const same = id.success && read.success && read.data.offerId === id.data.offerId &&
-    read.data.sku === plan.item.sku && read.data.sku === plan.offer.sku &&
-    read.data.marketplaceId === plan.offer.marketplaceId && read.data.format === plan.offer.format;
+  const same = id.success && matches(plan, id.data.offerId, readback);
   return {
     simulation: true, ownership: "unproven", canPublish: false, canDelete: false, canRetry: false,
     state: same ? "observed-unpublished" : "needs-review",

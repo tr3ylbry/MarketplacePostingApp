@@ -43,6 +43,10 @@ export async function matches(tx: Tx, { attempt, seller, plan }: Fixture, id: st
   return compareFakeUnpublishedOffer(plan, { status: 201, offerId: id }, {
     status: 200, offerId: row.id, sku: row.sku, offerStatus: row.status,
     marketplaceId: plan.offer.marketplaceId, format: plan.offer.format,
+    // Simulate the explicit disabled settings on reads only. Never add them
+    // to a create payload or substitute them for missing provider evidence.
+    includeCatalogProductDetails: false, hideBuyerDetails: false, listingDuration: "GTC",
+    pricingSummary: {}, listingPolicies: { eBayPlusIfEligible: false }, tax: { applyTax: false },
   }).state === "observed-unpublished";
 }
 

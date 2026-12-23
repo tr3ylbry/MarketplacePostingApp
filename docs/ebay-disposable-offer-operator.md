@@ -1,6 +1,6 @@
 # Disposable US unpublished offer diagnostic
 
-**Disabled by default. Offline implementation only.** The [preview and simulator](ebay-preparation.md) remain separate. This is a standalone manual process outside Next, server actions, jobs and normal OAuth. Its only proposed use is one explicitly approved experiment on a fresh empty US test seller. Do not launch for local development. Never use the usual database or the simulator's account, schema or records.
+**Disabled by default. Separate approval required.** The [preview and simulator](ebay-preparation.md) remain separate. This is a standalone manual process outside Next, server actions, jobs and normal OAuth. Its only permitted target is a fresh, empty US test seller under a separately approved procedure. The [completed observation](v1-readiness.md#ebay-acceptance-and-limits) used separate checks. Its seller is no longer empty. Do not launch for local development. Never use the usual database or the simulator's account, schema or records.
 
 ## Decision before execution
 
@@ -25,11 +25,39 @@ Use one browser-led consent for the base scope, `sell.account.readonly` and `sel
 | 3–4 | Account privilege and opted-in programs, one each | Registered seller, no reported zero quantity limit, business-policy enrollment |
 | 5 | Inventory collection, limit 1 and offset 0 | HTTP 200, explicit total 0, no item, continuation or contradictory data |
 | 6 | One SKU PUT | Fixed synthetic title and quantity 1, clean 204 or narrowly accepted 200 |
-| 7 | Same SKU GET | Matching item without extra product, group or catalog information |
+| 7 | Same SKU GET | Exact title, SKU and one-unit shipping check below. No extra product, group or catalog information |
 | 8 | Offer POST | HTTP 201 with one bounded decimal ID saved before continuing |
 | 9 | GET that offer ID | HTTP 200, identical reference, SKU, US site, fixed-price format and explicit `status=UNPUBLISHED` |
 
 The owner separately confirms the item and offer steps after the first four checks. No price, photos, category, location, policy definitions or catalog identifiers are sent. Catalog details are disabled on the offer. No extra calls, retries, redirects, alternate sellers, fallback reads, publication or deletion. Responses use conservative subsets of the documented shapes. A legitimate extra field, a warning, an ambiguous empty response or a nondecimal offer ID can stop the diagnostic.
+
+### Single-unit shipping check
+
+The [Inventory API v1.18.5 specification](https://developer.ebay.com/api-docs/master/sell/inventory/openapi/3/sell_inventory_v1_oas3.json) links the successful `getInventoryItem` response to `InventoryItemWithSkuLocaleGroupid`, `AvailabilityWithAll` and `ShipToLocationAvailabilityWithAll`. It describes the total quantity, allocation by offer format and distribution across inventory locations. This operator applies a narrower [readback rule](../scripts/offer-probe/shipping.ts) to this fixed-price test only.
+
+| Field under `availability.shipToLocationAvailability` | Accepted evidence |
+| --- | --- |
+| `quantity` | Required integer 1, even when allocation is present |
+| `allocationByFormat` | Absent or exactly `{"auction":0,"fixedPrice":1}` in either key order |
+| `availabilityDistributions` | Absent or an empty array. The test has no approved warehouse binding |
+
+Anything else stops before the offer. Reject partial allocations, unknown keys, populated locations, duplicate keys and noncanonical number tokens. Never infer a missing count or ignore per-location quantities that happen to sum to one. Empty distributions and a consistent allocation are permitted representations under this local policy. The specification does not promise either will appear.
+
+The PUT remains quantity-only within shipping. An earlier read that recorded an extra shipping field did not record its name or value. Synthetic examples cannot establish what it contained. A match confers no ownership or permission to reuse a consumed attempt. A seller with an existing item still fails the empty-seller prerequisite.
+
+### Verify the recorded offer
+
+Use the [shared readback check](../src/application/ebayOfferReadback.ts) only after the seller and recorded creation reference have been verified. The operator requires a decimal string ID from HTTP 201, then reads that exact ID once. Require a complete HTTP 200 JSON response, exact ID and SKU, `EBAY_US`, `FIXED_PRICE` and `UNPUBLISHED`. Reject listing evidence even when null, errors, nonempty warnings, duplicate keys and unknown fields.
+
+| Allowed shape | Additional fields |
+| --- | --- |
+| Minimal | Catalog inclusion absent or false |
+| Empty policy and pricing objects | Catalog inclusion and buyer privacy both explicitly false, duration `GTC`, `listingPolicies: {}` and `pricingSummary: {}` |
+| Explicit disabled settings | Same as the previous row except `listingPolicies` contains only `eBayPlusIfEligible: false` and `tax` contains only `applyTax: false` |
+
+An empty warnings array is optional for each shape. Require literal booleans. Never mix partial sets, discard policy IDs or infer a missing tax flag. These are local acceptance rules for the one-unit US test draft. The [Inventory API specification](https://developer.ebay.com/develop/api/spec/inventory_api.json) describes both flags but does not guarantee their values. Disabling the seller tax table does not determine taxes due. No readback metadata is added to a write.
+
+An accepted observation establishes the offer state at read time only. A failed read leaves the original ID and consumed intent intact. No result licenses another creation or proves that an offer is unique. A failed lookup, including HTTP 404, never counts as an empty inventory check.
 
 ## Safety and recovery
 

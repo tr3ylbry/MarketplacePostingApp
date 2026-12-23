@@ -10,7 +10,7 @@ The [local plan](../src/application/ebayUnpublishedOffer.ts) separates the propo
 
 ### Creation versus publication
 
-Public documentation reviewed December 21, 2026. These are documented requirements and project choices. No real offer has been tested.
+Public documentation reviewed December 21, 2026. These are documented requirements and project choices. The [subsequent dedicated test](v1-readiness.md#ebay-acceptance-and-limits) verified one unpublished offer.
 
 | Step | Documented minimum | This preview |
 | --- | --- | --- |
@@ -24,7 +24,7 @@ A future write would require a seller-authorized Inventory grant (`sell.inventor
 
 [Item creation replaces an existing SKU](https://developer.ebay.com/api-docs/sell/static/inventory/managing-inventory-items.html), potentially changing an active listing. No atomic create-only condition is documented in the inspected method. A prior empty read cannot prevent another client from creating the SKU in between. Likewise deleting an offer can end an active listing. Keep the [ownership and race restrictions](ebay-inventory-lifecycle-design.md), no automatic retries and no automatic cleanup. A local SKU is never proof of ownership.
 
-The [synthetic comparison](../src/test/ebay/unpublishedOfferObservation.ts) requires the same created ID, SKU, marketplace, format and explicit unpublished status. A lost response, mismatch, unexpected listing or ambiguous data requires review. The disposable database tests preserve a known reference under an existing item hold. They simulate observations only. The item fence does **not** authorize an offer POST. Before any real two-step operation, separately protect each write with its own one-use intent, current owner/session/seller/version checks, dispute handling and recovery. A lost creation result cannot be resolved by adopting a similar offer.
+The [synthetic comparison](../src/test/ebay/unpublishedOfferObservation.ts) applies the same [closed response rules](ebay-disposable-offer-operator.md#verify-the-recorded-offer) as the separate test operator. It uses synthetic IDs. Recovery requires the same acknowledged ID, SKU, marketplace, format and explicit unpublished status. A lost response, mismatch, unexpected listing or ambiguous data requires review. The disposable database tests preserve a known reference under an existing item hold. They simulate observations only. The item fence does **not** authorize an offer POST. Before any real two-step operation, separately protect each write with its own one-use intent, current owner/session/seller/version checks, dispute handling and recovery. A lost creation result cannot be resolved by adopting a similar offer.
 
 For the next decision, require a documented way to prevent replacement or review a distinct risk policy limited to a disposable seller account with no valuable inventory or competing clients. No exception is enabled. Any separate approval must specify residual resources, the request budget and the stop conditions. Do not use the connected seller by default.
 

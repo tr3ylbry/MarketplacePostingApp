@@ -5,6 +5,8 @@ import { parseCaptureJson } from "../../src/application/ebayCaptureReport";
 import { EBAY_SCOPES, sameEbayScopes, type EbayConfig } from "../../src/application/ebayConnection";
 import { planUnpublishedOffer } from "../../src/application/ebayUnpublishedOffer";
 import { inventoryDigest } from "../../src/application/ebayInventoryPersistence";
+import { matchesUnpublishedOffer } from "../../src/application/ebayOfferReadback";
+import { singleUnitShipping } from "./shipping";
 
 export const title = "TEST ONLY - Blue Practice Metronome";
 export const scopes = Object.freeze([...EBAY_SCOPES, EBAY_SCOPES[0] + "/sell.account.readonly", EBAY_SCOPES[0] + "/sell.inventory"]);
@@ -87,7 +89,7 @@ export function accept(slot: Slot, reply: Reply, plan: Draft, started: number, p
     return { seller: identity.sellerId };
   }
   if (!/^application\/json(?:;\s*charset=utf-8)?$/i.test(mime)) throw Error();
-  const data = parseCaptureJson(bytes);
+  const data = parseCaptureJson(bytes, slot === "item-read" ? "safe-integers" : "json");
   switch (slot) {
     case "exchange": {
       const t = token.parse(data);
@@ -117,14 +119,12 @@ export function accept(slot: Slot, reply: Reply, plan: Draft, started: number, p
     case "item-read":
       z.strictObject({ ...clean, sku: z.literal(plan.item.sku), locale: z.enum(["en_US","en-US"]).optional(),
         product: z.strictObject({ title: z.literal(title) }), availability: z.strictObject({
-          shipToLocationAvailability: z.strictObject({ quantity: z.literal(1) }) }) }).parse(data);
+          shipToLocationAvailability: singleUnitShipping }) }).parse(data);
       break;
     case "offer":
       return { reference: z.strictObject({ ...clean, offerId: id }).parse(data).offerId };
     case "offer-read":
-      z.strictObject({ ...clean, offerId: z.literal(id.parse(reference)), status: z.literal("UNPUBLISHED"),
-        sku: z.literal(plan.offer.sku), format: z.literal("FIXED_PRICE"), marketplaceId: z.literal("EBAY_US"),
-        includeCatalogProductDetails: z.literal(false).optional() }).parse(data);
+      if (!matchesUnpublishedOffer(plan, id.parse(reference), data)) throw Error();
       break;
   }
   return {};
