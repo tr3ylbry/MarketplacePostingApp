@@ -1,9 +1,11 @@
 :root {
-  font-family: "Avenir Next", "Segoe UI", sans-serif;
-  color: #1f2933;
-  background:
-    radial-gradient(circle at top left, rgba(241, 196, 15, 0.32), transparent 30%),
-    linear-gradient(135deg, #f8fafc 0%, #eef2f6 100%);
+  --ink: #17223b;
+  --muted: #53637a;
+  --line: #dce2eb;
+  --brand: #364bc9;
+  background: #f5f7fb;
+  color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   line-height: 1.5;
   font-weight: 400;
   color-scheme: light;
@@ -71,7 +73,7 @@ button,
   text-transform: uppercase;
   letter-spacing: 0.12em;
   font-size: 0.72rem;
-  color: #7c5d16;
+  color: #394faf;
   margin: 0 0 8px;
 }
 
@@ -329,7 +331,7 @@ button:active:not(:disabled),
 }
 
 .marketplace-tile {
-  opacity: 0.45;
+  opacity: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -342,8 +344,8 @@ button:active:not(:disabled),
 
 .marketplace-tile.selected {
   opacity: 1;
-  border-color: #d4a017;
-  background: #fff8df;
+  border-color: #4861d4;
+  background: #edf2ff;
 }
 
 .marketplace-icon-shell {
@@ -415,8 +417,8 @@ button:active:not(:disabled),
 }
 
 .continue-button {
-  border-color: #d4a017;
-  color: #6e5317;
+  border-color: #4861d4;
+  color: #30439e;
 }
 
 .checkbox-row {
@@ -440,8 +442,8 @@ button:active:not(:disabled),
 
 .image-chip,
 .summary-pill {
-  background: #f5ecd3;
-  color: #6e5317;
+  background: #e8edff;
+  color: #30439e;
 }
 
 .status-pill {
@@ -566,7 +568,7 @@ button:active:not(:disabled),
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, #d4a017 0%, #f5bf4f 100%);
+  background: linear-gradient(90deg, #4861d4 0%, #20baa4 100%);
   transition: width 180ms ease;
 }
 
@@ -611,8 +613,8 @@ button:active:not(:disabled),
 }
 
 .photo-tile.ranked {
-  border-color: #d4a017;
-  box-shadow: 0 0 0 2px rgba(212, 160, 23, 0.16);
+  border-color: #4861d4;
+  box-shadow: 0 0 0 2px rgba(54, 75, 201, 0.16);
 }
 
 .photo-tile.dragging {
@@ -621,8 +623,8 @@ button:active:not(:disabled),
 }
 
 .photo-tile.drag-over {
-  border-color: #6e5317;
-  box-shadow: 0 0 0 3px rgba(212, 160, 23, 0.24);
+  border-color: #30439e;
+  box-shadow: 0 0 0 3px rgba(54, 75, 201, 0.24);
 }
 
 .photo-name {
@@ -722,13 +724,13 @@ button:active:not(:disabled),
 
 .site-link-heading:hover,
 .site-link-chip:hover {
-  color: #6e5317;
+  color: #30439e;
 }
 
 .site-link-chip {
   padding: 6px 12px;
   border-radius: 999px;
-  background: #f7f2df;
+  background: #edf2ff;
 }
 
 .site-link-mark {
@@ -761,8 +763,8 @@ button:active:not(:disabled),
   align-items: center;
   justify-content: center;
   border-radius: 999px;
-  background: #eadfb7;
-  color: #6e5317;
+  background: #d2dcff;
+  color: #30439e;
   font-size: 0.65rem;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -869,9 +871,9 @@ button:active:not(:disabled),
 }
 
 .notes-box {
-  border-left: 4px solid #d4a017;
+  border-left: 4px solid #4861d4;
   padding-left: 14px;
-  color: #6e5317;
+  color: #30439e;
 }
 
 .save-toast {
@@ -989,8 +991,8 @@ button:active:not(:disabled),
 }
 
 .listing-card.selected {
-  border-color: #d4a017;
-  background: #fff8df;
+  border-color: #4861d4;
+  background: #edf2ff;
 }
 
 .listing-card-header {
@@ -1073,15 +1075,6 @@ button:active:not(:disabled),
 .manual-posts li > div > div, .inventory-destinations { color: #485d71; font-size: .94rem; }
 
 /* Listing Studio */
-:root {
-  --ink: #17223b;
-  --muted: #53637a;
-  --line: #dce2eb;
-  --brand: #364bc9;
-  background: #f5f7fb;
-  color: var(--ink);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-}
 a { color: #3048ba; text-underline-offset: 3px; }
 :focus-visible { outline: 3px solid #0d86c6; outline-offset: 3px; }
 .sr-only, .skip:not(:focus) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -1167,7 +1160,7 @@ a { color: #3048ba; text-underline-offset: 3px; }
   background: currentColor; margin-right: 7px; vertical-align: 1px;
 }
 .totals dt::before { background: #108766; }
-.totals > :nth-child(2) dt::before { background: #da921f; }
+.totals > :nth-child(2) dt::before { background: #4565de; }
 .totals > :nth-child(3) dt::before { background: #7850b9; }
 .totals > :last-child { background: #233671; border-color: #233671; color: white; }
 .totals > :last-child dt { color: #e4ebff; }
@@ -1190,7 +1183,7 @@ a { color: #3048ba; text-underline-offset: 3px; }
 .listing-card p { font-size: .86rem; margin: 0; }
 .listing-card .listing-price { font-size: 1.38rem; color: var(--ink); margin: 10px 0 2px; }
 .status-pill { font-size: .73rem; font-weight: 620; text-transform: capitalize; padding: 5px 9px; }
-.status-draft { color: #89500a; background: #fff2d8; }
+.status-draft { color: #3249ad; background: #e9eeff; }
 .status-active { color: #066749; background: #dcf7ee; }
 .status-sold { color: #643ba5; background: #f2ebff; }
 .destinations { display: flex; gap: 6px; flex-wrap: wrap; margin: 18px 0; font-size: .77rem; color: var(--muted); }
@@ -1240,4 +1233,36 @@ a { color: #3048ba; text-underline-offset: 3px; }
   .marketplace-label { overflow-wrap: anywhere; }
   .field-row > label { grid-template-rows: auto auto; }
   .primary-button, .secondary-button, .danger-button, .copy-button { min-height: 44px; }
+}
+.marketplace-preferences { padding: 16px; background: #f7f9ff; border-color: #dae2f5; }
+.marketplace-preferences label {
+  padding: 7px 12px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  cursor: pointer;
+}
+.marketplace-preferences label:has(:checked) { border-color: #899eed; background: #edf2ff; color: #273f9e; }
+input[type="checkbox"] { accent-color: var(--brand); }
+.form-section { background: #f8faff; border-radius: 14px; }
+.form-section-header h3 { color: #263e83; }
+@media (max-width: 780px) {
+  .form-section { padding: 12px; }
+  .field-label { min-height: 0; }
+  .marketplace-preferences { padding: 10px; }
+  .marketplace-preferences label { min-height: 44px; }
+  .photo-toolbar, .preview-actions { gap: 8px; }
+}
+.filter-toggle { display: none; }
+@media (max-width: 780px) {
+  .filter-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; margin: 0 0 10px; }
+  .filter-toggle[aria-expanded="false"] + #filter-fields { display: none; }
+  .inventory-panel .panel-kicker { display: none; }
+  .account { margin-bottom: 12px; }
+  .inventory-panel .panel-header { margin-bottom: 10px; }
+  .totals { margin: 12px 0 16px; }
+  .totals dd { margin-top: 2px; }
+  .search-summary { margin-bottom: 10px; }
+  .inventory-panel [role=status] { margin: 0 0 10px; }
+  .marketplace-tile { box-shadow: 0 2px 6px #17223b0a; }
 }

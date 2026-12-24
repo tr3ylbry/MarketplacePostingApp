@@ -79,9 +79,11 @@ export class DrizzleListingRepository implements ListingRepository {
       const rows = await tx.select({
         id: listings.id, title: listings.title, askingPriceAmount: listings.askingPriceAmount, currency: listings.currency,
         selectedPlatforms: listings.selectedPlatforms, status: listings.status, condition: listings.condition, createdAt: listings.createdAt, updatedAt: listings.updatedAt,
-        coverId: sql<string | null>`(select ${listingImages.id} from ${listingImages}
-          where ${listingImages.listingId} = ${listings.id} and ${listingImages.storageProvider} = 'vercel-blob'
-          order by ${listingImages.order} limit 1)`,
+        // Explicitly qualify the outer ID. In a single-table projection Drizzle
+        // otherwise strips its qualifier and the subquery compares two image columns.
+        coverId: sql<string | null>`(select cover.id from ${listingImages} as cover
+          where cover.listing_id = ${listings}.id and cover.storage_provider = 'vercel-blob'
+          order by cover.sort_order limit 1)`,
         categoryLabel: sql<string>`coalesce(nullif(${listings.marketplaceDetails}->>'ebayCategory', ''),
           nullif(${listings.marketplaceDetails}->>'offerupCategory', ''), nullif(${listings.marketplaceDetails}->>'facebookCategory', ''),
           nullif(${listings.marketplaceDetails}->>'craigslistCategory', ''), nullif(${listings.marketplaceDetails}->>'reverbCategory', ''), 'No Category')`,

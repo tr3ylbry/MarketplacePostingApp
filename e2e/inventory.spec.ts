@@ -205,6 +205,7 @@ test("manual posting notes and destination filters stay local across sale and re
   await expect(notes.getByRole("button", { name: /Mark as posted/ })).toHaveCount(0);
   await notes.screenshot({ path: testInfo.outputPath("demo-sold.png") });
   await page.goto("/listings");
+  await inventory.getByRole("button", { name: "Search and filter", exact: true }).click();
   await inventory.getByLabel("Local status").selectOption("sold");
   await inventory.getByLabel("Marketplace filter").selectOption("manual-notes");
   await inventory.getByRole("button", { name: "Apply filters" }).click();
@@ -260,7 +261,11 @@ test("studio dashboard across desktop and phone sizes with on-demand private cov
     await page.setViewportSize({ width, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
+  await expect(page.getByRole("searchbox")).toBeHidden();
   await page.screenshot({ path: testInfo.outputPath("phone.png"), fullPage: true });
+  await page.screenshot({ path: testInfo.outputPath("mobile.png") });
+  await page.getByRole("button", { name: "Search and filter", exact: true }).press("Enter");
+  await expect(page.getByRole("searchbox")).toBeVisible();
   await page.getByRole("link", { name: "New listing", exact: true }).click();
   await page.getByRole("button", { name: "eBay", exact: true }).click();
   await page.screenshot({ path: testInfo.outputPath("picker.png"), fullPage: true });

@@ -1,6 +1,7 @@
 import { photoTargets } from "../../../platforms/photoTargets";
 import { getListingAgeLabel, listingStatusSchema, type ListingStatus } from "../../../domain/listing";
 import { MAX_INVENTORY_QUERY_LENGTH, type DestinationFilter, type InventoryPage } from "../../../application/inventory";
+import { InventoryFilters } from "./InventoryFilters";
 import { Cover, InventoryPhotos } from "./InventoryPhotos";
 import Link from "next/link";
 import Form from "next/form";
@@ -41,31 +42,33 @@ export function ListingDashboard({ inventory, query, status, destination, error,
         {inventory ? <span className="summary-pill">{inventory.matchingCount} {query || status || destination ? "matching" : "total"}</span> : null}
       </div>
 
-      <Form action="/listings" prefetch={false} className="inventory-search" aria-label="Search saved inventory">
-        <label htmlFor="inventory-query">Search inventory titles
-          <input key={query} id="inventory-query" name="q" type="search" placeholder="Search by title…" defaultValue={query}
-            maxLength={MAX_INVENTORY_QUERY_LENGTH} aria-invalid={invalidSearch || undefined}
-            aria-describedby={invalidSearch ? "inventory-search-help inventory-search-error" : "inventory-search-help"} />
-        </label>
-        <label>Local status
-          <select key={status ?? "all"} name="status" defaultValue={status ?? ""}>
-            <option value="">All statuses</option>
-            {listingStatusSchema.options.map(value => <option key={value} value={value}>{value}</option>)}
-          </select>
-        </label>
-        <label>Marketplace filter
-          <select key={destination ?? "all"} name="destination" defaultValue={destination ?? ""}>
-            <option value="">All destinations</option>
-            <option value="manual-notes">Has manual posting notes</option>
-            <optgroup label="Selected destination">
-              {photoTargets.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
-            </optgroup>
-          </select>
-        </label>
-        <button type="submit" className="primary-button">Apply filters</button>
-        {query || status || destination || error ? <Link className="secondary-button" href="/listings" prefetch={false}>Clear filters</Link> : null}
-      </Form>
-      <p id="inventory-search-help">Filter by planned destination or find manual posting notes, even after deselection.</p>
+      <InventoryFilters key={JSON.stringify([query, status, destination, error])} filtered={!!(query || status || destination || error)}>
+        <Form action="/listings" prefetch={false} className="inventory-search" aria-label="Search saved inventory">
+          <label htmlFor="inventory-query">Search inventory titles
+            <input key={query} id="inventory-query" name="q" type="search" placeholder="Search by title…" defaultValue={query}
+              maxLength={MAX_INVENTORY_QUERY_LENGTH} aria-invalid={invalidSearch || undefined}
+              aria-describedby={invalidSearch ? "inventory-search-help inventory-search-error" : "inventory-search-help"} />
+          </label>
+          <label>Local status
+            <select key={status ?? "all"} name="status" defaultValue={status ?? ""}>
+              <option value="">All statuses</option>
+              {listingStatusSchema.options.map(value => <option key={value} value={value}>{value}</option>)}
+            </select>
+          </label>
+          <label>Marketplace filter
+            <select key={destination ?? "all"} name="destination" defaultValue={destination ?? ""}>
+              <option value="">All destinations</option>
+              <option value="manual-notes">Has manual posting notes</option>
+              <optgroup label="Selected destination">
+                {photoTargets.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+              </optgroup>
+            </select>
+          </label>
+          <button type="submit" className="primary-button">Apply filters</button>
+          {query || status || destination || error ? <Link className="secondary-button" href="/listings" prefetch={false}>Clear filters</Link> : null}
+        </Form>
+        <p id="inventory-search-help">Filter by planned destination or find manual posting notes, even after deselection.</p>
+      </InventoryFilters>
       {error ? <p role="alert" id="inventory-search-error">{error} {retryHref ? <a href={retryHref}>Try again</a> : null}</p> : null}
 
       {inventory ? <>
