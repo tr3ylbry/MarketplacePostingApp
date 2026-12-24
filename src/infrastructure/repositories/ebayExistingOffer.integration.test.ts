@@ -4,7 +4,7 @@ import { testUtils } from "better-auth/plugins";
 import { eq, sql } from "drizzle-orm";
 import { authOptions } from "../../auth/options";
 import { EBAY_SCOPES } from "../../application/ebayConnection";
-import { existingOfferWorkflow, singleSellerOfferWorkflow } from "../../application/ebayExistingOfferWorkflow";
+import { attestedSellerWorkflow, existingOfferWorkflow, singleSellerOfferWorkflow } from "../../application/ebayExistingOfferWorkflow";
 import { inventoryDigest, normalizeInventoryEvidence } from "../../application/ebayInventoryPersistence";
 import { singleSellerReview } from "../../application/ebaySingleSellerReview";
 import { ebaySku } from "../../application/ebayPreparationMapping";
@@ -244,8 +244,8 @@ it("blocks stale recovery after the managed link changed, even when the body sti
   expect(f.provider.readOffer).not.toHaveBeenCalled();
 });
 
-it("keeps an irreversible intent but skips dispatch if access expires while the final listing lock waits", async () => {
-  const f = await fixture();
+it.each(["managed", "attested"])("keeps %s intent but skips dispatch if access expires while the final listing lock waits", async policy => {
+  const f = policy === "managed" ? await fixture() : await attestedFixture();
   const lock = await f.pool.connect();
   const original = f.store.inventory.recordIntent.bind(f.store.inventory);
   let release!: () => void;
@@ -258,7 +258,7 @@ it("keeps an irreversible intent but skips dispatch if access expires while the 
     release();
     return claim;
   });
-  const operation = f.run();
+  const operation = "flow" in f ? f.flow.confirm(await f.choose(), undefined, checked) : f.run();
   try {
     await Promise.race([holding, operation.then(() => { throw Error("No final wait"); })]);
     let waited = false;
@@ -275,7 +275,7 @@ it("keeps an irreversible intent but skips dispatch if access expires while the 
     await lock.query("ROLLBACK"); lock.release();
   }
   expect((await operation).state).toBe("needs-review");
-  expect(f.provider.createIfUnchanged).not.toHaveBeenCalled();
+  expect("flow" in f ? f.provider.createUnpublished : f.provider.createIfUnchanged).not.toHaveBeenCalled();
   expect((await f.store.inventory.projection(f.owner, f.listing.id))?.hold).toBe("seller");
 });
 
@@ -875,4 +875,144 @@ it("rolls back direct claims for a case alias or a second SKU on the same draft 
   const history = await f.pool.query("SELECT sku FROM ebay_inventory_resources WHERE owner_id=$1", [f.owner]);
   expect(history.rows).toEqual([{ sku: "Blue_001" }]);
   await expect(claim(next.binding, "Blue_002")).resolves.toMatchObject({ revision: 0 });
+});
+
+const checked = { exclusive: true, checkedItem: true };
+const listingsWindow = (sku?: string) => {
+  const count = sku ? 1 : 0;
+  return { status: 200, mime: "application/xml", bytes: Buffer.from(
+    `<GetSellerListResponse xmlns="urn:ebay:apis:eBLBaseComponents"><Ack>Success</Ack><HasMoreItems>false</HasMoreItems>` +
+    `<ReturnedItemCountActual>${count}</ReturnedItemCountActual><PaginationResult><TotalNumberOfEntries>${count}</TotalNumberOfEntries>` +
+    `<TotalNumberOfPages>${count}</TotalNumberOfPages></PaginationResult>` +
+    (sku ? `<ItemArray><Item><ItemID>123</ItemID><SKU>${sku}</SKU></Item></ItemArray>` : "") + "</GetSellerListResponse>") };
+};
+
+async function attestedFixture() {
+  const f = await inventoryReview();
+  const provider = {
+    ...f.provider,
+    listInventory: vi.fn(async () => json({ total: 2, size: 1, inventoryItems: f.items })),
+    readAllOffers: vi.fn(async () => json({ total: 0, size: 0, offers: [] })),
+    readListingWindow: vi.fn(async () => listingsWindow()),
+  };
+  const restart = (expectedPrior = 0) => attestedSellerWorkflow(f.store, provider, f.session, { ...f.pin, expectedPrior });
+  const flow = restart();
+  const choose = async (id = f.listing.id, current = flow) => {
+    const choices = await current.inspect(id);
+    if (choices?.action !== "choose") throw Error();
+    const option = choices.options[choices.options.length - 1];
+    const review = await current.select(choices, option.id);
+    if (!review?.itemCheck?.includes(option.sku)) throw Error();
+    return review;
+  };
+  const intents = async () => (await f.pool.query(
+    "SELECT intent_at IS NOT NULL AS sent FROM ebay_inventory_attempts WHERE owner_id=$1 ORDER BY ordinal", [f.owner])).rows;
+  return { ...f, flow, provider, restart, choose, intents };
+}
+
+describe("attested seller with bounded competition evidence", () => {
+  it("requires both checks, rejects the old command, saves once and recovers only the exact ID", async () => {
+    const f = await attestedFixture(), id = f.listing.id;
+    const run = singleSellerReview(f.flow);
+    const pick = async () => {
+      const page = await run(id, { action: "inspect" });
+      if (page.action !== "choose") throw Error();
+      const review = await run(id, { action: "choose", ticket: page.ticket, option: page.options[1].id });
+      if (review.action !== "create") throw Error();
+      expect(review.itemCheck).toContain("Blue_002");
+      return review.ticket;
+    };
+    expect(await run(id, { action: "create", ticket: await pick(), exclusive: true })).toEqual({ action: "done", outcome: "blocked" });
+    const ticket = await pick();
+    for (const fields of [{ exclusive: true }, { checkedItem: true }, { ...checked, sku: "Blue_001" }]) {
+      expect(await run(id, { action: "attest", ticket, ...fields })).toMatchObject({ outcome: "blocked" });
+    }
+    expect(await f.intents()).toEqual([]);
+    const submit = { action: "attest", ticket, ...checked };
+    expect(await run(id, submit)).toMatchObject({ outcome: "reference-saved" });
+    expect(await run(id, submit)).toMatchObject({ outcome: "blocked" });
+    expect(await f.intents()).toEqual([{ sent: true }]);
+    expect(f.provider.inspectCompetition).not.toHaveBeenCalled();
+    expect(f.provider.createUnpublished).toHaveBeenCalledTimes(1);
+    expect(f.provider.createUnpublished.mock.calls[0][1].sku).toBe("Blue_002");
+    expect(await f.start().inspect(id)).toBeNull();
+    await f.login();
+    const recovery = f.restart(), verify = await recovery.inspect(id);
+    if (verify?.action !== "verify") throw Error();
+    expect((await recovery.confirm(verify)).state).toBe("observed-unpublished");
+    expect(f.provider.readOffer).toHaveBeenCalledWith(expect.anything(), "100", expect.any(AbortSignal));
+    expect(f.provider.readAllOffers).toHaveBeenCalledTimes(1);
+    const other = await f.listings.create(f.owner, listingFixture());
+    expect(await recovery.inspect(other.id)).toBeNull();
+    const next = f.restart(1);
+    const review = await f.choose(other.id, next);
+    expect(review.sku).toBe("Blue_001");
+    expect((await next.confirm(review, undefined, checked)).state).toBe("reference-saved");
+  });
+
+  it.each(["partial", "alias", "catalog", "allocation", "group", "offer", "404", "warning", "hit",
+    "ambiguous", "cancel", "session", "grant"])("blocks before intent for %s", async kind => {
+    const f = await attestedFixture(), review = await f.choose();
+    const controller = new AbortController(), row = f.items[1];
+    if (kind === "partial") f.provider.listInventory.mockResolvedValueOnce(json({ total: 3, inventoryItems: f.items }));
+    if (kind === "alias") f.provider.listInventory.mockResolvedValueOnce(json({ total: 2, inventoryItems: [row, { ...row, sku: "blue_002" }] }));
+    if (kind === "catalog") f.provider.listInventory.mockResolvedValueOnce(json({ total: 1, inventoryItems: [{ ...row, locale: "en_US" }] }));
+    if (kind === "allocation") f.provider.readItem.mockResolvedValueOnce(json({ ...row, availability: { shipToLocationAvailability: { quantity: 1 } } }));
+    if (kind === "group") f.provider.readItem.mockResolvedValueOnce(json({ ...row, groupIds: ["example"] }));
+    if (kind === "offer") f.provider.readAllOffers.mockResolvedValueOnce(json({ total: 1, offers: [{ ...f.offer, sku: row.sku }] }));
+    if (kind === "404") f.provider.readAllOffers.mockResolvedValueOnce(json({ errors: [{ errorId: 25713 }] }, 404));
+    if (kind === "warning") f.provider.readAllOffers.mockResolvedValueOnce(json({ total: 0, offers: [], warnings: [{}] }));
+    if (kind === "hit" || kind === "ambiguous") f.provider.readListingWindow.mockResolvedValueOnce(
+      listingsWindow(kind === "hit" ? row.sku : row.sku.toLowerCase()));
+    if (["cancel", "session", "grant"].includes(kind)) f.provider.readAllOffers.mockImplementationOnce(async () => {
+      if (kind === "cancel") controller.abort();
+      if (kind === "session") await f.login();
+      if (kind === "grant") await f.db.update(schema.ebayConnections).set({ scopes: [...EBAY_SCOPES] }).where(eq(schema.ebayConnections.ownerId, f.owner));
+      return json({ total: 0, offers: [] });
+    });
+    expect((await f.flow.confirm(review, controller.signal, checked)).state).toBe("needs-review");
+    expect(await f.intents()).toEqual([{ sent: false }]);
+    expect(f.provider.createUnpublished).not.toHaveBeenCalled();
+    if (!["hit", "ambiguous"].includes(kind)) expect(f.provider.readListingWindow).not.toHaveBeenCalled();
+  });
+
+  it("refuses stale history, an unpinned seller, copied choices and missing checks", async () => {
+    const f = await attestedFixture();
+    const id = f.listing.id;
+    expect(await f.restart(1).inspect(id)).toBeNull();
+    for (const pin of [{ sellerKey: inventoryDigest("other") }, { ownerId: randomUUID() }]) {
+      expect(await attestedSellerWorkflow(f.store, f.provider, f.session, { ...f.pin, expectedPrior: 0, ...pin }).inspect(id)).toBeNull();
+    }
+    expect(f.provider.listInventory).not.toHaveBeenCalled();
+    const review = await f.choose();
+    expect((await f.flow.confirm({ ...review }, undefined, checked)).state).toBe("blocked");
+    expect((await f.flow.confirm(review, undefined, { exclusive: true })).state).toBe("blocked");
+    expect((await f.flow.confirm(review, undefined, checked)).state).toBe("blocked");
+    expect(await f.intents()).toEqual([]);
+  });
+
+  it("allows one local winner, without claiming to prevent an external draft", async () => {
+    const f = await attestedFixture();
+    const one = await f.choose(), two = await f.choose();
+    const remote: string[] = [];
+    f.provider.createUnpublished.mockImplementationOnce(async () => {
+      remote.push("external draft created after search", "local draft");
+      return json({ offerId: "789" }, 201);
+    });
+    const results = await Promise.all([one, two].map(review => f.flow.confirm(review, undefined, checked)));
+    expect(results.filter(r => r.state === "reference-saved")).toHaveLength(1);
+    expect(await f.intents()).toEqual([{ sent: true }]);
+    expect(remote).toHaveLength(2);
+  });
+
+  it.each(["lost reply", "failed save"])("preserves uncertainty after %s across restart", async kind => {
+    const f = await attestedFixture();
+    if (kind === "lost reply") f.provider.createUnpublished.mockRejectedValueOnce(Error());
+    else vi.spyOn(f.store.inventory, "acknowledge").mockRejectedValueOnce(Error());
+    expect((await f.flow.confirm(await f.choose(), undefined, checked)).state).toBe("needs-review");
+    expect(await f.intents()).toEqual([{ sent: true }]);
+    expect(await f.restart().inspect(f.listing.id)).toBeNull();
+    expect(f.provider.createUnpublished).toHaveBeenCalledTimes(1);
+    expect(f.provider.readOffer).not.toHaveBeenCalled();
+  });
 });

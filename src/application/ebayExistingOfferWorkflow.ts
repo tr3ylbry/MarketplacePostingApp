@@ -1,3 +1,5 @@
+import { z } from "zod";
+import { checkAttestedSelection, selectionOptions, type AttestedSellerOffers } from "./ebayOfferCompetition";
 import { randomUUID } from "node:crypto";
 import { sameInventoryBinding } from "./ebayInventoryDecisions";
 import { ownerIdSchema } from "./owner";
@@ -10,6 +12,7 @@ type Selection = Readonly<{ action: "select"; title: string; sku: string; quanti
 type Suggestions = Readonly<{ action: "choose"; title: string; expiresAt: string;
   options: readonly Readonly<{ id: string; sku: string }>[] }>;
 type Policy = { kind: "managed"; provider: ExistingItemOffers } |
+  { kind: "attested"; provider: AttestedSellerOffers; owner: string; seller: string; expectedPrior: number } |
   { kind: "exclusive"; provider: SingleSellerOffers; owner: string; seller: string };
 type Session = () => Promise<OfferActor | null>;
 type Pending = { sessionId: string; snapshot: OfferSnapshot; itemObservation?: string; revision: string; digest: string; deadline: number };
@@ -44,10 +47,22 @@ export function singleSellerOfferWorkflow(store: OfferStore, provider: SingleSel
   return { inspect: workflow.inspect, select: workflow.select, confirm: workflow.confirm };
 }
 
+// Offline composition only. The prior count must come from a separate
+// reconciliation, never from the current lookup or the browser.
+export function attestedSellerWorkflow(store: OfferStore, provider: AttestedSellerOffers, session: Session,
+  pin: Readonly<{ ownerId: string; sellerKey: string; expectedPrior: number }>) {
+  const workflow = offerWorkflow(store, { kind: "attested", provider,
+    owner: ownerIdSchema.parse(pin.ownerId), seller: inventoryHash.parse(pin.sellerKey),
+    expectedPrior: z.int().nonnegative().parse(pin.expectedPrior) }, session);
+  return { inspect: workflow.inspect, select: workflow.select, confirm: workflow.confirm };
+}
+
+const acknowledgements = z.strictObject({ exclusive: z.literal(true), checkedItem: z.literal(true) });
+
 function offerWorkflow(store: OfferStore, policy: Policy, session: Session) {
   const { provider } = policy;
   const load = (actor: OfferActor, listingId: string, guard?: Guard, lookup?: ItemLookup) =>
-    store.snapshot(actor, listingId, guard, policy.kind, lookup);
+    store.snapshot(actor, listingId, guard, policy.kind === "managed" ? "managed" : "exclusive", lookup);
   const choices = new WeakMap<Selection, Pending>();
   const catalogs = new WeakMap<Suggestions, { entry: Pending; matches: ReturnType<typeof matchingItems> }>();
   const pending = new WeakMap<Review, Pending>();
@@ -76,7 +91,7 @@ function offerWorkflow(store: OfferStore, policy: Policy, session: Session) {
   // Recovery skips selection and permits only an explicit read of the saved
   // reference. The policy tag cannot collide with a managed revision (hex).
   async function inspect(listingId: string, cancellation?: AbortSignal): Promise<Selection | Suggestions | (Review & { action: "verify" }) | null> {
-    if (policy.kind !== "exclusive" || active >= 2 || cancellation?.aborted) return null;
+    if (policy.kind === "managed" || active >= 2 || cancellation?.aborted) return null;
     const timeout = AbortSignal.timeout(30_000);
     const signal = cancellation ? AbortSignal.any([cancellation, timeout]) : timeout;
     const start = performance.now();
@@ -90,11 +105,18 @@ function offerWorkflow(store: OfferStore, policy: Policy, session: Session) {
       const live = () => !signal.aborted && performance.now() < start + 30_000 && Date.now() < expires;
       if (binding.ownerId !== policy.owner || binding.sellerKey !== policy.seller ||
           binding.environment !== "sandbox" || binding.listingId !== listingId || !live()) return null;
-      const revision = "exclusive-item-v1:" + inventoryDigest(JSON.stringify([policy.owner, policy.seller, listingId]));
+      if (policy.kind === "attested" && initial.predecessors !== policy.expectedPrior) return null;
+      const revision = policy.kind === "attested"
+        ? "attested-item-v1:" + inventoryDigest(JSON.stringify([policy.owner, policy.seller, listingId, policy.expectedPrior]))
+        : "exclusive-item-v1:" + inventoryDigest(JSON.stringify([policy.owner, policy.seller, listingId]));
       const digest = offerDigest(plan, revision);
       const target = Object.freeze({ ...binding });
-      const candidates = !savedId && policy.provider.listInventory
-        ? matchingItems(plan, policy.seller, await policy.provider.listInventory(target, signal)) : null;
+      let candidates = null;
+      if (!savedId && policy.kind === "attested") {
+        candidates = selectionOptions(plan, await policy.provider.listInventory(target, signal));
+      } else if (!savedId && policy.provider.listInventory) {
+        candidates = matchingItems(plan, policy.seller, await policy.provider.listInventory(target, signal));
+      }
       if (candidates?.length === 0) return null;
       const itemObservation = savedId || candidates ? undefined : checkExistingItem(plan,
         await provider.readItem(target, plan.item.sku, signal));
@@ -165,18 +187,24 @@ function offerWorkflow(store: OfferStore, policy: Policy, session: Session) {
           Math.max(Date.now(), next.now) >= until) return null;
       const review = Object.freeze({ title: choice.title, sku, quantity: 1 as const, action: "create" as const,
         expiresAt: new Date(until).toISOString(),
-        confirmation: "I have exclusive use of this seller. Create one unpublished US fixed-price offer for this item. Another client could still change it or create a duplicate. A draft may remain." });
+        ...(policy.kind === "attested" ? {
+          itemCheck: `I checked SKU ${sku} across my listings, offers and groups. None compete. The automatic search covers only a limited window.`,
+        } : {}),
+        confirmation: policy.kind === "attested"
+          ? "No other person or app is using this seller. I accept the risk of a duplicate or leftover unpublished draft."
+          : "I have exclusive use of this seller. Create one unpublished US fixed-price offer for this item. Another client could still change it or create a duplicate. A draft may remain." });
       pending.set(review, entry);
       return review;
     } catch { return null; }
   }
 
-  async function confirm(review: Review, cancellation?: AbortSignal) {
+  async function confirm(review: Review, cancellation?: AbortSignal, consent?: unknown) {
     const entry = pending.get(review);
     pending.delete(review);
     if (!entry || active >= 2 || cancellation?.aborted) return result("blocked");
     const { snapshot, revision, digest, sessionId } = entry;
     const { binding, plan, savedId } = snapshot;
+    if (policy.kind === "attested" && !savedId && !acknowledgements.safeParse(consent).success) return result("blocked");
     const { listingId } = binding;
     const target = Object.freeze({ ...binding });
     const until = Date.parse(review.expiresAt);
@@ -189,7 +217,7 @@ function offerWorkflow(store: OfferStore, policy: Policy, session: Session) {
     async function current(guard?: Guard) {
       const actor = await session();
       if (!actor || actor.owner !== binding.ownerId || actor.sessionId !== sessionId) throw Error();
-      const next = await load(actor, listingId, guard, policy.kind === "exclusive" ? { sku: plan.item.sku } : undefined);
+      const next = await load(actor, listingId, guard, policy.kind !== "managed" ? { sku: plan.item.sku } : undefined);
       if (next.predecessors !== snapshot.predecessors || !sameInventoryBinding(next.binding, binding) || next.savedId !== savedId ||
           offerDigest(next.plan, revision) !== digest || (savedId && next.intent !== digest)) throw Error();
       check(next.now, next.until);
@@ -212,7 +240,7 @@ function offerWorkflow(store: OfferStore, policy: Policy, session: Session) {
         configHash: binding.configHash, grantHash: binding.grantHash, sessionId,
         actionHash: inventoryDigest(randomUUID()), operation: savedId ? "inspect" : "initial-stage",
       };
-      if (policy.kind === "exclusive" && (!savedId || snapshot.predecessors !== null)) {
+      if (policy.kind !== "managed" && (!savedId || snapshot.predecessors !== null)) {
         if (snapshot.predecessors === null) throw Error();
         claim = await store.inventory.claimOffer(input, snapshot.predecessors, plan.item.sku);
       } else {
@@ -235,18 +263,25 @@ function offerWorkflow(store: OfferStore, policy: Policy, session: Session) {
       checkRegistration(await provider.registration(target, signal));
       await current(guard);
       checkPrograms(await provider.programs(target, signal));
-      await current(guard);
-      const item = checkExistingItem(plan, await provider.readItem(target, plan.item.sku, signal));
-      if (policy.kind === "exclusive" && item !== entry.itemObservation) throw Error();
-      await current(guard);
-      if (policy.kind === "managed") {
-        checkNoOffers(await policy.provider.readAllOffers(target, plan.item.sku, signal));
-        check(started, snapshot.until);
-        if (linkedRevision(snapshot, await policy.provider.managedLink(target)) !== revision) throw Error();
+      if (policy.kind === "attested") {
+        if (!entry.itemObservation) throw Error();
+        await checkAttestedSelection(policy.provider, target, plan, entry.itemObservation, signal, async () => {
+          await current(guard);
+        });
       } else {
-        const competition = await policy.provider.inspectCompetition(target, plan.item.sku, signal);
-        checkNoOffers(competition.offers);
-        if (competition.groups !== "none" || competition.listings !== "none") throw Error();
+        await current(guard);
+        const item = checkExistingItem(plan, await provider.readItem(target, plan.item.sku, signal));
+        if (policy.kind === "exclusive" && item !== entry.itemObservation) throw Error();
+        await current(guard);
+        if (policy.kind === "managed") {
+          checkNoOffers(await policy.provider.readAllOffers(target, plan.item.sku, signal));
+          check(started, snapshot.until);
+          if (linkedRevision(snapshot, await policy.provider.managedLink(target)) !== revision) throw Error();
+        } else {
+          const competition = await policy.provider.inspectCompetition(target, plan.item.sku, signal);
+          checkNoOffers(competition.offers);
+          if (competition.groups !== "none" || competition.listings !== "none") throw Error();
+        }
       }
       await current(guard);
       claim = await store.inventory.recordIntent(claim, { payloadDigest: digest, mediaManifestDigest: noOfferMedia }, input);
