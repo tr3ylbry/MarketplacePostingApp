@@ -31,7 +31,7 @@ async function seed(ownerId: string, titles: string[]) {
 }
 
 it("returns a valid empty page for empty inventory and unmatched searches", async () => {
-  expect(await repository.listInventory(owner, { query: "", page: 9 })).toEqual({ items: [], query: "", page: 1, pageSize: 25, totalPages: 1, matchingCount: 0 });
+  expect(await repository.listInventory(owner, { query: "", page: 9 })).toMatchObject({ items: [], query: "", page: 1, pageSize: 25, totalPages: 1, matchingCount: 0 });
   await seed(owner, ["Existing guitar"]);
   expect(await repository.listInventory(owner, { query: "absent", page: 2 })).toMatchObject({ items: [], query: "absent", matchingCount: 0, page: 1 });
 });
@@ -82,12 +82,14 @@ it("applies identical owner/search predicates to count and page with no child hy
   statements.length = 0;
   const result = await repository.listInventory(owner, { query: "matching", page: 1 });
   expect(result.matchingCount).toBe(1); expect(result.items.map(item => item.id)).toEqual([listing.id]);
-  expect(Object.keys(result.items[0]).sort()).toEqual(["id", "title", "askingPrice", "status", "condition", "createdAt", "updatedAt", "selectedPlatforms", "categoryLabel"].sort());
+  expect(Object.keys(result.items[0]).sort()).toEqual(["id", "title", "askingPrice", "status", "condition", "createdAt", "updatedAt", "selectedPlatforms", "categoryLabel", "coverId"].sort());
+  expect(result.items[0].coverId).toBe(imageId);
+  expect(result.overview?.draft).toBe(1);
   const selects = statements.filter(statement => statement.query.startsWith("select"));
   expect(selects).toHaveLength(2);
   for (const statement of selects) {
     expect(statement.params.slice(0, 2)).toEqual([owner, "%matching%"]);
-    expect(statement.query).not.toMatch(/listing_images|marketplace_listings|description|pathname|credentials/);
+    expect(statement.query).not.toMatch(/original_filename|marketplace_listings|description|pathname|credentials|byte_size|alt_text/);
     expect(statement.query).not.toContain("select *");
   }
   expect(JSON.stringify(result)).not.toMatch(/private-fixture|private-publication|images|marketplaceListings|ownerId/);
@@ -233,4 +235,15 @@ it("finds outstanding notes after sale and deselection without counting sites, i
   expect((await repository.listInventory(owner, filter)).matchingCount).toBe(1);
   await repository.setManualPost(owner, listing.id, "craigslist", false, (await current()).updatedAt);
   expect((await repository.listInventory(owner, filter)).matchingCount).toBe(0);
+});
+
+it("sums matching open asking prices across pages without sold, archived or foreign value", async () => {
+  const listings = await seed(owner, [...Array.from({ length: 28 }, (_, i) => "Studio " + i), "Other"]);
+  await seed(other, ["Studio"]);
+  for (const [i, status] of (["active", "sold", "archived"] as const).entries()) {
+    await db.update(schema.listings).set({ status }).where(eq(schema.listings.id, listings[i].id));
+  }
+  const inventory = await repository.listInventory(owner, { query: "Studio", page: 2 });
+  expect(inventory.overview).toMatchObject({ active: 1, draft: 25, sold: 1 });
+  expect(Number(inventory.overview?.openValue)).toBe(26 * 250);
 });

@@ -14,7 +14,7 @@ export const inventoryQuerySchema = z.object({
   page: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).default(1),
 }).strict();
 export type InventoryQuery = z.infer<typeof inventoryQuerySchema>;
-export type ListingSummary = Pick<Listing, "id" | "title" | "askingPrice" | "status" | "condition" | "createdAt" | "updatedAt" | "selectedPlatforms"> & { categoryLabel: string };
+export type ListingSummary = Pick<Listing, "id" | "title" | "askingPrice" | "status" | "condition" | "createdAt" | "updatedAt" | "selectedPlatforms"> & { categoryLabel: string; coverId?: string | null };
 export interface InventoryPage {
   items: ListingSummary[];
   query: string;
@@ -22,4 +22,5 @@ export interface InventoryPage {
   pageSize: typeof INVENTORY_PAGE_SIZE;
   totalPages: number;
   matchingCount: number;
+  overview?: { active: number; draft: number; sold: number; openValue: string };
 }

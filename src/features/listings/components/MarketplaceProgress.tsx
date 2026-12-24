@@ -76,7 +76,7 @@ export function MarketplaceProgress({ listing, reverb }: { listing: Listing; rev
     <p>Saved information only. Opening this page does not contact any marketplace.</p>
     <div className="marketplace-progress-grid">
       <section aria-labelledby="ebay-progress">
-        <h3 id="ebay-progress">eBay · US unpublished offer</h3>
+        <h3 id="ebay-progress"><img src="/marketplace-icons/ebay-tile.png" width="32" height="32" alt="" />eBay · US unpublished offer</h3>
         <strong>{issue ? "Review needed" : "Local preview only"}</strong>
         <p>{issue ? offerIssues[issue] : "Preview your saved title and quantity without uploading photos. Offer creation is disabled."}</p>
         {listing.selectedPlatforms.includes("ebay") && photos > 0
@@ -86,7 +86,7 @@ export function MarketplaceProgress({ listing, reverb }: { listing: Listing; rev
         <Link prefetch={false} className="secondary-button" href={base + "/ebay"}>Prepare eBay review</Link>
       </section>
       <section aria-labelledby="reverb-progress">
-        <h3 id="reverb-progress">Reverb{reverb && " · " + reverb.environment.toUpperCase()}</h3>
+        <h3 id="reverb-progress"><img src="/marketplace-icons/reverb-tile.png" width="32" height="32" alt="" />Reverb{reverb && " · " + reverb.environment.toUpperCase()}</h3>
         <ReverbStatus listing={listing} snapshot={reverb} />
         <Link prefetch={false} className="secondary-button" href={base + "/reverb"}>{reviewReverb ? "Review Reverb status" : "Prepare Reverb Draft"}</Link>
       </section>
