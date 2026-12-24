@@ -74,7 +74,7 @@ Any extra fact, interrupted claim, conflicting ID, missing link, stale prior dra
 
 ## What Inventory reads can establish
 
-The [read-only assessment](../src/application/ebayOfferCompetition.ts) uses injected responses only. It has no network client. The server must supply an authenticated seller context and selected plan. Nothing in the ordinary application calls it. The target is the exact item followed by one SKU-only offers query, with no marketplace or format filters. Use one shared ten-second cancellation signal and the existing 64 KiB JSON limit per response. No redirect, continuation, search by title, fallback or retry.
+The [read-only assessment](../src/application/ebayOfferCompetition.ts) uses injected responses only. It has no network client. The server must supply an authenticated seller context and selected plan. Nothing in the ordinary application calls it. The target is the exact item followed by one SKU-only offers query, with no marketplace or format filters. Use one shared ten-second cancellation signal and the 64 KiB limit per JSON or XML response. No redirect, continuation, search by title, fallback or retry.
 
 | Observation | Decision |
 | --- | --- |
@@ -85,6 +85,12 @@ The [read-only assessment](../src/application/ebayOfferCompetition.ts) uses inje
 | Strict HTTP 200 with total zero, empty offers and no continuation | No Inventory offers reported for this SKU on this read. Independent listings remain unknown. No permission to create. |
 
 The [Inventory v1.18.5 specification](https://developer.ebay.com/api-docs/master/sell/inventory/openapi/3/sell_inventory_v1_oas3.json) and [managing offers guide](https://developer.ebay.com/api-docs/sell/static/inventory/managing-offers.html) describe SKU-scoped retrieval. Always send the SKU despite the optional marker in the parameter table. The specification describes a generic 404 for this method. It does not establish that 25713 proves absence. [eBay's coverage note](https://developer.ebay.com/support/knowledge-base/5276) explains the visibility gap for listings created on the website or through Trading. A separate listing source or an expressly approved seller restriction is still necessary. An observation cannot reserve inventory against another client.
+
+## Independent listing evidence (offline only)
+
+Only after a strict empty Inventory result can the same seller context optionally supply one [seller-list page](../src/application/ebaySellerList.ts) within the original deadline. A matching item or variation SKU flags listing activity in that window. A case-only alias, missing identifier, incomplete page or refusal leaves listing status unknown. Even an internally consistent empty page or a page with no matching SKU cannot rule out a listing elsewhere or a change after the read. No branch grants creation permission.
+
+The parser supports a narrow, unformatted XML subset with the expected namespace, success acknowledgement, counts and at most 50 rows. Unexpected fields, including an Errors element even with HTTP 200, stop assessment. It returns a fixed classification and retains no provider content. Generated examples exercise this logic without a live Trading request. No transport, additional permission, historical record change or production wiring is included.
 
 ## Separate local seller permission
 
