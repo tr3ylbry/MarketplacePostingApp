@@ -358,6 +358,14 @@ test("two editors reconcile changes explicitly and stale deletion leaves the new
   await expect(page.getByRole("alert").filter({ hasText: "review it before continuing" })).toBeVisible();
   await page.getByRole("button", { name: "Save Changes" }).click();
   await expect(page.getByRole("heading", { name: "Review newer changes" })).toBeFocused();
+  const warning = page.waitForEvent("dialog");
+  const leaving = page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Inventory" }).click();
+  const blocked = await warning;
+  const explanation = blocked.message();
+  await blocked.dismiss();
+  await leaving;
+  expect(explanation).toContain("Review the newer changes");
+  await expect(page).toHaveURL(path);
   const apply = page.getByRole("button", { name: "Apply to editor" });
   await expect(apply).toBeDisabled();
   await page.getByRole("radio", { name: /My edit · My own title/ }).check();
@@ -422,4 +430,46 @@ test("typing cents and leaving a dirty editor preserve the intended listing", as
   const card = page.getByRole("article").filter({ hasText: "Studio chorus pedal" });
   await expect(card).toHaveCount(1);
   await expect(card).toContainText("$29.90");
+});
+
+test("studio links protect edits and respect the chosen exit on desktop and mobile", async ({ page, context }) => {
+  await context.route("**/*", route => new URL(route.request().url()).origin === "http://127.0.0.1:3100"
+    ? route.continue() : route.abort());
+  const listing = listingFixture();
+  const { DrizzleListingRepository } = await import("../src/infrastructure/repositories/drizzleListingRepository");
+  const { drizzle } = await import("drizzle-orm/node-postgres");
+  const schema = await import("../src/infrastructure/db/schema");
+  const repository = new DrizzleListingRepository(drizzle(pool, { schema }));
+  await repository.create(userId, listing);
+  ownedIds.add(listing.id);
+  await page.goto(`/listings/${listing.id}/edit`);
+  const nav = page.getByRole("navigation", { name: "Main navigation" });
+  const dialog = page.getByRole("dialog", { name: "Save Before Leaving?" });
+  const title = page.getByLabel(/^Title/);
+  await title.fill("Studio bass");
+  for (const name of ["New listing", "eBay", "Reverb"]) {
+    const link = nav.getByRole("link", { name, exact: true });
+    await link.press("Enter");
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(link).toBeFocused();
+    await expect(title).toHaveValue("Studio bass");
+  }
+  await page.setViewportSize({ width: 360, height: 800 });
+  await nav.getByRole("link", { name: "Inventory" }).click();
+  await dialog.getByRole("button", { name: "Save And Exit" }).click();
+  await expect(page.getByRole("link", { name: "Studio bass" })).toBeVisible();
+  expect((await repository.getById(userId, listing.id))?.title).toBe("Studio bass");
+  await nav.getByRole("link", { name: "New listing" }).click();
+  await page.getByRole("button", { name: "Reverb", exact: true }).click();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await title.fill("Discard me");
+  await nav.getByRole("link", { name: "New listing" }).click();
+  await expect(title).toHaveValue("Discard me");
+  await nav.getByRole("link", { name: "Reverb" }).click();
+  await dialog.getByRole("button", { name: "Exit Without Saving" }).click();
+  await expect(page).toHaveURL(/\/settings\/integrations\/reverb$/);
+  await nav.getByRole("link", { name: "Inventory" }).click();
+  await expect(page.getByRole("link", { name: "Studio bass" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Discard me" })).toHaveCount(0);
 });

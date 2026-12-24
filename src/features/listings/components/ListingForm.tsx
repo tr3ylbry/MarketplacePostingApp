@@ -10,9 +10,17 @@ import {
   type PlatformSiteKey,
 } from "../../../domain/listing";
 
-export type EditorDestination = "inventory" | "new";
+import { useEditorGuard, type EditorDestination } from "../EditorNavigation";
+
+const exitDescriptions = {
+  inventory: "returning to saved listings",
+  new: "starting a new listing",
+  ebay: "opening eBay settings",
+  reverb: "opening Reverb settings",
+};
 
 interface ListingFormProps {
+  busy: boolean;
   hasSavedListings: boolean;
   mode: "create" | "edit";
   listing: Listing | null;
@@ -139,6 +147,7 @@ function RequiredLabel({
 }
 
 export function ListingForm({
+  busy,
   hasSavedListings,
   mode,
   listing,
@@ -161,6 +170,19 @@ export function ListingForm({
   const showExitModal = destination !== null;
   const [hasSavedDraft, setHasSavedDraft] = useState(mode === "edit" && Boolean(listing));
   const [isDirty, setIsDirty] = useState(false);
+  useEditorGuard(target => {
+    if (busy) {
+      window.alert("Wait for the current save or photo change to finish.");
+      return false;
+    }
+    if (latest) {
+      window.alert("Review the newer changes or return to editing before leaving.");
+      return false;
+    }
+    if (!isDirty) return true;
+    setDestination(target);
+    return false;
+  });
   const [showSavedToast, setShowSavedToast] = useState(false);
   const exitDialog = useRef<HTMLDialogElement>(null);
   const cancelExit = useRef<HTMLButtonElement>(null);
@@ -779,7 +801,7 @@ export function ListingForm({
         <p className="panel-kicker">Exit Listing</p>
         <h2 id="exit-create-title">Save Before Leaving?</h2>
         <p className="modal-copy">
-          Save your changes before {destination === "new" ? "starting a new listing" : "returning to saved listings"}, or leave without saving.
+          Save your changes before {destination && exitDescriptions[destination]}, or leave without saving.
         </p>
         <div className="modal-actions">
           <button className="primary-button" onClick={handleSaveAndExit} type="button">

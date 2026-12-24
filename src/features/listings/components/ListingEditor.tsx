@@ -5,7 +5,8 @@ import type { Listing, PlatformSiteKey } from "../../../domain/listing";
 import { createListingAction, updateListingAction, deleteListingAction } from "../../../app/listings/actions";
 import { deleteListingPrompt } from "./DeleteListingButton";
 import { needsReview } from "./ListingChanges";
-import { ListingForm, type EditorDestination } from "./ListingForm";
+import { editorRoutes, type EditorDestination } from "../EditorNavigation";
+import { ListingForm } from "./ListingForm";
 import { MarketplacePicker } from "./MarketplacePicker";
 import { toDomainInput } from "../listingFormMapping";
 import type { CreateListingInput } from "../listingFormInput";
@@ -31,7 +32,7 @@ export function ListingEditor({ initialListing }: { initialListing: Listing | nu
   }
   const [error, setError] = useState<string | null>(null);
   function leave(destination: EditorDestination) {
-    router.push(destination === "new" ? "/listings/new" : "/listings");
+    router.push(editorRoutes[destination]);
   }
   async function save(input: CreateListingInput, exit?: EditorDestination) {
     setPending(true); setError(null);
@@ -65,7 +66,7 @@ export function ListingEditor({ initialListing }: { initialListing: Listing | nu
     {error ? <p role="alert">{error}</p> : null}
     {pending ? <p role="status">Saving changes…</p> : null}
     <fieldset disabled={pending || changingPhotos} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
-      <ListingForm listing={listing} latest={changingPhotos ? null : latest}
+      <ListingForm busy={pending || changingPhotos} listing={listing} latest={changingPhotos ? null : latest}
         onReview={apply => {
           if (apply && latest) setListing(latest);
           setLatest(null);
