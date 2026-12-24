@@ -3,14 +3,17 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+import { editorRoutes, useStudioNavigation } from "../features/listings/EditorNavigation";
+
 const links = [
-  ["/listings", "Inventory", "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"],
-  ["/listings/new", "New listing", "M12 5v14M5 12h14"],
-  ["/settings/integrations/ebay", "eBay", "M4 10v10h16V10M2 10l3-7h14l3 7q-2 4-5 0-2 4-5 0-2 4-5 0-2 4-5 0M9 20v-5h6v5"],
-  ["/settings/integrations/reverb", "Reverb", "M3 10v4M7 6v12M12 3v18M17 7v10M21 10v4"],
-];
+  ["inventory", "Inventory", "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"],
+  ["new", "New listing", "M12 5v14M5 12h14"],
+  ["ebay", "eBay", "M4 10v10h16V10M2 10l3-7h14l3 7q-2 4-5 0-2 4-5 0-2 4-5 0-2 4-5 0M9 20v-5h6v5"],
+  ["reverb", "Reverb", "M3 10v4M7 6v12M12 3v18M17 7v10M21 10v4"],
+] as const;
 
 export function StudioNav() {
+  const canLeave = useStudioNavigation();
   const path = usePathname();
   return <nav className="studio-nav" aria-label="Main navigation">
     <div className="wordmark">
@@ -19,10 +22,13 @@ export function StudioNav() {
         <path d="M2 8L16 0L30 8L16 16Z" fill="currentColor"/>
       </svg>Listing Studio
     </div>
-    {links.map(([href, label, icon], index) => <div key={href}>
+    {links.map(([target, label, icon], index) => <div key={target}>
       {index === 0 && <span>Workspace</span>}
       {index === 2 && <span>Connections</span>}
-      <Link href={href} prefetch={false} aria-current={path === href ? "page" : undefined}>
+      <Link href={editorRoutes[target]} prefetch={false} aria-current={path === editorRoutes[target] ? "page" : undefined}
+        onNavigate={event => {
+          if ((target === "new" && path === editorRoutes.new) || !canLeave(target)) event.preventDefault();
+        }}>
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={icon}/></svg>
         {label}
       </Link>
