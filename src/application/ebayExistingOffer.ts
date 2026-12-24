@@ -83,7 +83,7 @@ export function planForSku(plan: OfferPlan, sku: string): OfferPlan {
   return { ...plan, item: { ...plan.item, sku }, offer: { ...plan.offer, sku } };
 }
 
-function exactItem(plan: OfferPlan) {
+export function exactItem(plan: OfferPlan) {
   return z.strictObject({
     sku: z.literal(plan.item.sku), locale: z.enum(["en-US", "en_US"]).optional(),
     product: z.strictObject({ title: z.literal(plan.item.fields.product.title) }),

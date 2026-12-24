@@ -3,11 +3,12 @@ import "../test/offlinePrototypeGuards";
 import { listingFixture } from "../test/fixtures";
 import { planUnpublishedOffer } from "./ebayUnpublishedOffer";
 import { planForSku } from "./ebayExistingOffer";
-import { inspectOfferCompetition } from "./ebayOfferCompetition";
+import { inspectOfferCompetition, inspectSelectedCompetition } from "./ebayOfferCompetition";
 
 const planned = planUnpublishedOffer(listingFixture());
 if (planned.issue !== null) throw Error();
-const plan = planForSku(planned, "Blue_001");
+const draft = planned;
+const plan = planForSku(draft, "Blue_001");
 const item = { sku: plan.item.sku, ...plan.item.fields };
 const offer = { sku: item.sku, offerId: "345", status: "UNPUBLISHED" };
 const empty = { total: 0, offers: [] };
@@ -140,4 +141,82 @@ it.each(["cancel", "throw", "deadline"])("discards a late listing result without
     expect(result).toEqual({ item: "matched", groups: "none-reported", offers: "none-reported", listings: "unknown", canCreate: false });
     expect(list).toHaveBeenCalledTimes(1);
   } finally { clock.mockRestore(); }
+});
+
+const catalogRow = { ...item, locale: "en_US", warnings: [] };
+const catalog = { total: 1, size: 1, inventoryItems: [catalogRow], href: "opaque-do-not-follow" };
+const allocated = { ...item, availability: { shipToLocationAvailability: {
+  quantity: 1, allocationByFormat: { fixedPrice: 1, auction: 0 }, availabilityDistributions: [],
+} } };
+const inspectSelection = (read: Parameters<typeof inspectSelectedCompetition>[2], sku = item.sku) =>
+  inspectSelectedCompetition(draft, sku, read, signal);
+
+it.each([
+  catalog,
+  { total: 2, size: 1, inventoryItems: [{ sku: "Other" }, catalogRow] },
+])("blocks a duplicate after separate catalog and detail checks %#", async body => {
+  const read = vi.fn().mockResolvedValueOnce(raw(body)).mockResolvedValueOnce(raw(allocated))
+    .mockResolvedValueOnce(raw({ total: 1, size: 1, offers: [offer], href: "private" }));
+  const result = await inspectSelection(read);
+  expect(result).toEqual({ item: "matched", groups: "none-reported", offers: "present", listings: "unknown", canCreate: false });
+  expect(read.mock.calls.map(call => call[0])).toEqual(["/sell/inventory/v1/inventory_item?limit=50&offset=0",
+    "/sell/inventory/v1/inventory_item/Blue_001", "/sell/inventory/v1/offer?sku=Blue_001"]);
+  expect(new Set(read.mock.calls.map(call => call[1])).size).toBe(1);
+});
+
+it.each([
+  { total: 0 }, { size: 2 }, { total: 2 }, { offset: 1 }, { limit: 25 }, { next: "x" },
+  { href: "x\ny" }, { href: "x".repeat(2049) }, { size: undefined },
+  { total: 2, inventoryItems: [item, { sku: "Other" }] },
+  { total: 2, href: undefined, inventoryItems: [item, { sku: "blue_001" }] },
+  { inventoryItems: [{ ...item, sku: "blue_001" }] }, { inventoryItems: [{ ...item, product: { title: "different" } }] },
+  { inventoryItems: [{ ...item, groupIds: ["group"] }] }, { inventoryItems: [{ ...item, warnings: [{}] }] },
+  { inventoryItems: [{ ...item, availability: { shipToLocationAvailability: { quantity: 2 } } }] },
+])("refuses an ambiguous catalog before any detail read %#", async change => {
+  const read = vi.fn(async () => raw({ ...catalog, ...change }));
+  expect(await inspectSelection(read)).toMatchObject({ item: "unknown", offers: "unknown", canCreate: false });
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+it.each(["../x", "MPA-EBAY-other", ""])("rejects an invalid selection before reads %#", async sku => {
+  const read = vi.fn();
+  expect((await inspectSelection(read, sku)).canCreate).toBe(false);
+  expect(read).not.toHaveBeenCalled();
+});
+
+it.each([{ sku: "other" }, { product: { title: "other" } }, { locale: "fr_FR" },
+  { availability: { shipToLocationAvailability: { quantity: 1, allocationByFormat: { fixedPrice: 0, auction: 1 } } } },
+])("independently checks the detail response before reading offers %#", async change => {
+  const read = vi.fn().mockResolvedValueOnce(raw(catalog)).mockResolvedValueOnce(raw({ ...allocated, ...change }));
+  expect(await inspectSelection(read)).toMatchObject({ item: "unknown", offers: "unknown", canCreate: false });
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("stops after cancellation during catalog read", async () => {
+  const controller = new AbortController();
+  const read = vi.fn(async () => { controller.abort(); return raw(catalog); });
+  const result = await inspectSelectedCompetition(draft, item.sku, read, controller.signal);
+  expect(result).toMatchObject({ item: "unknown", canCreate: false });
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+it("does not infer permission when the selected item has no reported offer", async () => {
+  const read = vi.fn().mockResolvedValueOnce(raw(catalog)).mockResolvedValueOnce(raw(allocated))
+    .mockResolvedValueOnce(raw(empty));
+  const list = vi.fn(async () => xml(hit));
+  const result = await inspectSelectedCompetition(draft, item.sku, read, signal, list);
+  expect(result).toEqual({ item: "matched", listings: "present", listingWindow: "sku-hit",
+    offers: "none-reported", groups: "none-reported", canCreate: false });
+  expect(list).toHaveBeenCalledWith(read.mock.calls[0][1]);
+});
+
+it("keeps the original product binding across the catalog wait", async () => {
+  const product = { ...draft.item.fields.product };
+  const mutable = { ...draft, item: { ...draft.item, fields: { ...draft.item.fields, product } } };
+  const read = vi.fn(async () => {
+    product.title = "Different";
+    return raw({ ...catalog, inventoryItems: [{ ...item, product: { title: "Different" } }] });
+  });
+  expect(await inspectSelectedCompetition(mutable, item.sku, read, signal)).toMatchObject({ item: "unknown", canCreate: false });
+  expect(read).toHaveBeenCalledTimes(1);
 });
