@@ -1,3 +1,4 @@
+import { testFingerprint } from "../fingerprint";
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { EBAY_SCOPES } from "../../../application/ebayConnection";
@@ -29,7 +30,7 @@ async function fixture() {
   await db.insert(schema.sessions).values({ id: sessionId, userId: owner, token: randomUUID(), expiresAt: later });
   await db.insert(schema.ebayConnections).values({
     ownerId: owner, id: randomUUID(), version: randomUUID(), sellerId: seller, sellerLabel: "Test",
-    configHash: "fake-ebay-test-config", status: "connected", scopes: [...EBAY_SCOPES],
+    configHash: testFingerprint, status: "connected", scopes: [...EBAY_SCOPES],
     access: envelope, refresh: envelope, connectedAt: new Date().toISOString(),
     accessExpiresAt: later.toISOString(), refreshExpiresAt: later.toISOString(),
   });

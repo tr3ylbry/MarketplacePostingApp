@@ -1,3 +1,4 @@
+import { testFingerprint } from "../fingerprint";
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { validEbayScopes } from "../../../application/ebayConnection";
@@ -39,7 +40,7 @@ export function simulateOffers(db: Database, name: string, actor: Actor, listing
       if (plan.issue) return null;
       const c = (await tx.execute(sql`
         SELECT id, version, seller_id, scopes FROM ebay_connections WHERE owner_id=${owner}
-          AND status='connected' AND config_hash='fake-ebay-test-config' AND environment='sandbox'
+          AND status='connected' AND config_hash=${testFingerprint} AND environment='sandbox'
           AND lease_token IS NULL FOR SHARE`)).rows[0];
       if (!c || typeof c.seller_id !== "string" || !c.seller_id || !Array.isArray(c.scopes) || !validEbayScopes(c.scopes)) return null;
       const binding = inventoryDigest(JSON.stringify(["offer-simulation-v1", owner, sessionId, listingId, plan, c.id, c.version, c.seller_id, c.scopes]));

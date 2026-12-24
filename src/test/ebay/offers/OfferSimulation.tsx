@@ -1,4 +1,6 @@
 import "server-only";
+import { SingleSellerReview } from "../../../features/ebay/SingleSellerReview";
+import { selectionReview } from "./selection";
 import { revalidatePath } from "next/cache";
 import { requireEbaySession } from "../../../auth/ebaySession";
 import { getDatabase } from "../../../infrastructure/db/client";
@@ -15,7 +17,16 @@ async function workflow(listingId: string, version: string) {
 export async function OfferSimulation({ listingId, version }: { listingId: string; version: string }) {
   const review = await (await workflow(listingId, version)).review();
 
-  if (!review) return null;
+  if (!review) {
+    if (!await selectionReview(listingId)) return null;
+    async function simulate(command: unknown) {
+      "use server";
+      const run = await selectionReview(listingId);
+      if (!run) throw new Error("Selection simulation unavailable.");
+      return run(listingId, command);
+    }
+    return <SingleSellerReview runAction={simulate} />;
+  }
 
   async function inspect() {
     "use server";

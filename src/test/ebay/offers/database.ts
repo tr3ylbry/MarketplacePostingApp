@@ -28,6 +28,13 @@ export async function installOfferFixtures(db: Database, name: string) {
     await isolated(tx, name);
     await tx.execute(sql`
       CREATE SCHEMA IF NOT EXISTS offer_test;
+      CREATE TABLE IF NOT EXISTS offer_test.selection_pin (
+        listing_id text PRIMARY KEY, owner_id text NOT NULL, seller text NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS offer_test.selection_dispatch (
+        listing_id text NOT NULL REFERENCES offer_test.selection_pin(listing_id),
+        operation text NOT NULL CHECK (operation IN ('create','verify')), value text NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS offer_test.enabled_drafts (
         listing_id text PRIMARY KEY, owner_id text NOT NULL
       );
