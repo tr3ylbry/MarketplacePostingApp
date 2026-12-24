@@ -100,3 +100,11 @@ The account checks need [account read access](https://developer.ebay.com/api-doc
 - Require the existing connected seller, explicit confirmation and an exact version under lock. Refuse competing consent, a lease, or retained Inventory history. Starting authorization advances the version. The old encrypted values remain until the same seller and exact grant are verified and saved. The normal token contract interprets omitted scope as unchanged from the request. Explicit differences fail.
 - A successful authorization replaces the prior grant. No implicit renewal, switch back to readiness, reuse for image diagnostics, or ordinary credential access is provided. A different grant or renewed eligibility needs a separate review. No historical offer is adopted.
 - Before a live attempt verify the effective notice, exact source, seller and exclusive-use decision. Obtain authorization for the particular connection and request limits. A real read or send still needs separately approved transport and coverage evidence.
+
+## Read-only selection and competing offers
+
+The internal `inspectSelectedCompetition` check takes a saved draft, an exact SKU and injected reads for one server-bound seller. It checks one inventory page (offset zero, limit 50), re-reads that SKU and checks offers without narrowing by format or marketplace. All reads share ten seconds. The server must authenticate and pin the seller separately. There is no live route or write permission.
+
+The total must equal the row count. Reject case aliases, extra pages and mismatched selections. A fully counted singleton may carry an opaque, bounded page reference. Never follow it or use it as identity. Catalog and detail must independently match the same strict title, SKU and single-unit shipping rules. For example, only the detail may include the explicit fixed-price allocation. This comparison does not substitute for a write revision.
+
+One matching offer blocks creation. A positive conflict does not prove ownership or permit adopting that offer. Only an explicitly empty page can advance to the optional listing search. Even a clear search leaves listings outside that window unresolved. A missing page, a 404 or a timeout cannot grant permission. The simulator's separate seller binding and exact digest checks remain unchanged.
