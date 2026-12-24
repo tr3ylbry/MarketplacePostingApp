@@ -1,6 +1,8 @@
 import { inspectListingWindow, type ListingWindow } from "./ebaySellerList";
 import { z } from "zod";
-import { checkExistingItem, exactItem, offerReplyBody, planForSku, type OfferPlan, type OfferReply } from "./ebayExistingOffer";
+import { inventoryDigest } from "./ebayInventoryPersistence";
+import type { InventoryBinding } from "./ebayInventoryDecisions";
+import { selectableSku, checkExistingItem, exactItem, offerReplyBody, planForSku, type OfferPlan, type OfferReply, type SingleSellerOffers } from "./ebayExistingOffer";
 
 // One fixed seller context, supplied by the server. No transport, token,
 // continuation URLs or write operation are available to this assessment.
@@ -34,13 +36,29 @@ const singleton = catalog.extend({
   href: z.string().min(1).max(2048).regex(/^[!-~]+$/),
 });
 
-function checkSelection(plan: OfferPlan, reply: OfferReply) {
+function inventoryRows(reply: OfferReply) {
   const page = z.union([catalog, singleton]).parse(offerReplyBody(reply, 200));
   const rows = page.inventoryItems;
   if (rows.length !== page.total || new Set(rows.map(row => row.sku.toLowerCase())).size !== rows.length) throw Error();
+  return rows;
+}
+
+// Only the selected seller's complete page can produce options. Keep the exact
+// parsed digest, including optional fields, for the stricter confirmation.
+export function selectionOptions(plan: OfferPlan, reply: OfferReply) {
+  return inventoryRows(reply).flatMap(row => {
+    if (!selectableSku(row.sku, plan.item.sku)) return [];
+    const match = exactItem(planForSku(plan, row.sku)).safeParse(row);
+    return match.success ? [{ sku: row.sku, digest: inventoryDigest(JSON.stringify(match.data)) }] : [];
+  });
+}
+
+function checkSelection(plan: OfferPlan, reply: OfferReply, expected?: string) {
+  const rows = inventoryRows(reply);
   // Catalog and detail independently satisfy the same closed, single-unit
   // schema. Optional allocation metadata can differ. Never relax write digests.
-  exactItem(plan).parse(rows.find(row => row.sku === plan.item.sku));
+  const row = exactItem(plan).parse(rows.find(row => row.sku === plan.item.sku));
+  if (expected !== undefined && inventoryDigest(JSON.stringify(row)) !== expected) throw Error();
 }
 
 // Inventory reads do not cover listings made through other channels. Even
@@ -61,41 +79,69 @@ export function inspectSelectedCompetition(
   return inspect(draft, read, signal, readSellerList, { selectedSku });
 }
 
+type Target = Readonly<InventoryBinding>;
+export interface AttestedSellerOffers extends Omit<SingleSellerOffers, "inspectCompetition"> {
+  listInventory(target: Target, signal: AbortSignal): Promise<OfferReply>;
+  readAllOffers(target: Target, sku: string, signal: AbortSignal): Promise<OfferReply>;
+  readListingWindow(target: Target, signal: AbortSignal): Promise<OfferReply>;
+}
+
+// Simulation only. A clear window never changes the observation into proof
+// of absence. The workflow must independently require both confirmations.
+export async function checkAttestedSelection(
+  provider: AttestedSellerOffers, target: Target, plan: OfferPlan, expected: string,
+  signal: AbortSignal, authorize: () => Promise<void>,
+) {
+  const sku = plan.item.sku;
+  const observed = await inspect(plan, (path, bounded) => {
+    if (path === catalogPath) return provider.listInventory(target, bounded);
+    if (path === base + "/inventory_item/" + sku) return provider.readItem(target, sku, bounded);
+    if (path === base + "/offer?sku=" + sku) return provider.readAllOffers(target, sku, bounded);
+    throw Error();
+  }, signal, bounded => provider.readListingWindow(target, bounded), { selectedSku: sku, expected, authorize });
+  if (observed.item !== "matched" || observed.groups !== "none-reported" ||
+      observed.offers !== "none-reported" || observed.listingWindow !== "no-hit-in-window") throw Error();
+}
+
 async function inspect(
   draft: OfferPlan, read: Read, signal: AbortSignal,
   readSellerList: ((signal: AbortSignal) => Promise<OfferReply>) | undefined,
-  selection?: { selectedSku: string },
+  selection?: { selectedSku: string; expected?: string; authorize?: () => Promise<void> },
 ): Promise<Observation> {
   const result: Observation = { item: "unknown", offers: "unknown", groups: "unknown", listings: "unknown", canCreate: false };
   if (signal.aborted || draft.item.sku !== draft.offer.sku) return result;
   const bounded = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
   const deadline = performance.now() + 10_000;
   const expired = () => bounded.aborted || performance.now() >= deadline;
+  async function guardedRead(send: (signal: AbortSignal) => Promise<OfferReply>) {
+    if (expired()) throw Error();
+    if (selection?.authorize) await selection.authorize();
+    if (expired()) throw Error();
+    const response = await send(bounded);
+    if (expired()) throw Error();
+    return response;
+  }
   try {
     const plan = structuredClone(selection ? planForSku(draft, selection.selectedSku) : draft);
     const sku = plan.offer.sku;
     if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,49}$/.test(sku)) return result;
     const path = base + "/offer?sku=" + sku;
     if (selection) {
-      const page = await read(catalogPath, bounded);
-      if (expired()) return result;
-      checkSelection(plan, page);
-      if (expired()) return result;
+      const page = await guardedRead(s => read(catalogPath, s));
+      checkSelection(plan, page, selection.expected);
     }
-    const reply = await read(base + "/inventory_item/" + sku, bounded);
-    if (expired()) return result;
+    const reply = await guardedRead(s => read(base + "/inventory_item/" + sku, s));
     const item = itemGroups.parse(offerReplyBody(reply, 200));
     if (item.sku !== sku) return result;
     if (item.groupIds || item.inventoryItemGroupKeys) return { ...result, groups: "present" };
-    checkExistingItem(plan, reply);
+    const digest = checkExistingItem(plan, reply);
+    if (selection?.expected !== undefined && digest !== selection.expected) return result;
     result.item = "matched";
     result.groups = "none-reported";
 
     // Any competing offer suffices to stop. No need to traverse pages or
     // narrow by marketplace or format. Empty requires explicit zero coverage.
-    if (expired()) return result;
-    const response = await read(path, bounded);
-    if (expired()) return result;
+    const response = await guardedRead(s => read(path, s));
     const raw = offerReplyBody(response, 200);
     const found = z.object({ offers: z.array(z.object({
       sku: z.literal(sku), offerId: z.string().regex(/^[1-9][0-9]{0,31}$/),
@@ -112,9 +158,8 @@ async function inspect(
       href: z.literal("https://api.sandbox.ebay.com" + path).optional(),
     }).parse(raw);
     result.offers = "none-reported";
-    if (!readSellerList || expired()) return result;
-    const page = await readSellerList(bounded);
-    if (expired()) return result;
+    if (!readSellerList) return result;
+    const page = await guardedRead(readSellerList);
     const window = inspectListingWindow(page, sku);
     if (expired()) return result;
     result.listingWindow = window;

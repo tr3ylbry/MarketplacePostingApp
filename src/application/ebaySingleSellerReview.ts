@@ -11,13 +11,14 @@ type Card = { ticket: string; title: string; sku: string; expiresAt: string };
 export type SellerStep =
   | (Extract<Candidate, { action: "choose" }> & { ticket: string })
   | (Card & { action: "select" | "verify" })
-  | (Card & { action: "create"; confirmation: string })
+  | (Card & { action: "create"; confirmation: string; itemCheck?: string })
   | { action: "done"; outcome: Outcome | "cancelled" };
 
 const command = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("inspect") }),
   z.strictObject({ action: z.literal("choose"), ticket: z.uuid(), option: z.uuid() }),
   z.strictObject({ action: z.enum(["select", "verify", "cancel"]), ticket: z.uuid() }),
+  z.strictObject({ action: z.literal("attest"), ticket: z.uuid(), exclusive: z.literal(true), checkedItem: z.literal(true) }),
   z.strictObject({ action: z.literal("create"), ticket: z.uuid(), exclusive: z.literal(true) }),
 ]);
 export type SellerCommand = z.infer<typeof command>;
@@ -35,7 +36,7 @@ export function singleSellerReview(workflow: Workflow) {
     pending.set(ticket, { listingId, review });
     if (review.action === "choose") return { ...review, ticket };
     const card = { ticket, title: review.title, sku: review.sku, expiresAt: review.expiresAt };
-    if (review.action === "create") return { ...card, action: "create", confirmation: review.confirmation };
+    if (review.action === "create") return { ...card, action: "create", confirmation: review.confirmation, itemCheck: review.itemCheck };
     return { ...card, action: review.action };
   }
 
@@ -55,6 +56,12 @@ export function singleSellerReview(workflow: Workflow) {
     pending.delete(request.ticket);
     if (request.action === "cancel") return done("cancelled");
     const { review } = entry;
+    if (request.action === "attest") {
+      if (review.action !== "create" || !review.itemCheck) return done("blocked");
+      return done((await workflow.confirm(review, undefined, {
+        exclusive: request.exclusive, checkedItem: request.checkedItem,
+      })).state);
+    }
     if (request.action !== review.action) return done("blocked");
     if (review.action === "choose") {
       if (request.action !== "choose") return done("blocked");

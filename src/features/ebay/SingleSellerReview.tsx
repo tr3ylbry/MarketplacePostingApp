@@ -16,6 +16,7 @@ export function SingleSellerReview({ runAction }: {
   runAction: (command: SellerCommand) => Promise<SellerStep>;
 }) {
   const [step, setStep] = useState<SellerStep>();
+  const [checkedItem, setCheckedItem] = useState(false);
   const [exclusive, setExclusive] = useState(false);
   const [option, setOption] = useState("");
   const [busy, setBusy] = useState(false);
@@ -46,14 +47,20 @@ export function SingleSellerReview({ runAction }: {
         </label>)}
       </fieldset> : <p>SKU {step.sku} · 1 unit · US fixed price · no price or photos supplied</p>}
       <p>Review expires at <time dateTime={step.expiresAt}>{step.expiresAt}</time>.</p>
+      {step.action === "create" && step.itemCheck && <label>
+        <input type="checkbox" checked={checkedItem} disabled={busy} onChange={e => setCheckedItem(e.target.checked)} />
+        {step.itemCheck}
+      </label>}
       {step.action === "create" && <label>
         <input type="checkbox" checked={exclusive} disabled={busy} onChange={e => setExclusive(e.target.checked)} />
         {step.confirmation}
       </label>}
       {step.action === "choose" ? <button type="button" disabled={busy || !option}
         onClick={() => submit({ action: "choose", ticket: step.ticket, option })}>Review selected item</button>
-        : <button type="button" disabled={busy || (step.action === "create" && !exclusive)}
-        onClick={() => submit(step.action === "create" ? { action: "create", ticket: step.ticket, exclusive: true }
+        : <button type="button" disabled={busy || (step.action === "create" && (!exclusive || (!!step.itemCheck && !checkedItem)))}
+        onClick={() => submit(step.action === "create" && step.itemCheck
+          ? { action: "attest", ticket: step.ticket, exclusive: true, checkedItem: true }
+          : step.action === "create" ? { action: "create", ticket: step.ticket, exclusive: true }
           : { action: step.action, ticket: step.ticket })}>
         {step.action === "select" ? "Select this existing item" :
           step.action === "create" ? "Simulate creating one unpublished offer" : "Verify only the saved offer"}

@@ -53,3 +53,27 @@ it.each([1, 2])("requires a deliberate choice from %i suggestion(s) before separ
   expect(screen.getByRole("button", { name: /Simulate creating/ })).toBeDisabled();
   expect(screen.getByRole("checkbox")).not.toBeChecked();
 });
+
+it("requires both checks for the chosen SKU and never sends the SKU back as authority", async () => {
+  const run = vi.fn().mockResolvedValueOnce({ ...card, action: "choose", options: [{ id: "option", sku: card.sku }] })
+    .mockResolvedValueOnce({ ...card, ticket: "item-ticket", action: "create",
+      itemCheck: "I checked test-sku for conflicts.", confirmation: "I have exclusive use and accept the risk." })
+    .mockResolvedValueOnce({ action: "done", outcome: "reference-saved" });
+  render(<SingleSellerReview runAction={run} />);
+  await click(/Check for/);
+  fireEvent.click(await screen.findByRole("radio"));
+  await click(/Review selected/);
+  const create = await screen.findByRole("button", { name: /Simulate creating/ });
+  const exclusive = screen.getByRole("checkbox", { name: /exclusive/ });
+  const item = screen.getByRole("checkbox", { name: /checked test-sku/ });
+  expect(create).toBeDisabled();
+  fireEvent.click(exclusive);
+  expect(create).toBeDisabled();
+  fireEvent.click(exclusive);
+  fireEvent.click(item);
+  expect(create).toBeDisabled();
+  fireEvent.click(exclusive);
+  await click(/Simulate creating/);
+  expect(run).toHaveBeenLastCalledWith({ action: "attest", ticket: "item-ticket", exclusive: true, checkedItem: true });
+  expect(await screen.findByText(/reference saved/)).toBeVisible();
+});
