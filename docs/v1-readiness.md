@@ -55,3 +55,9 @@ The supported workflow is local. The following work requires a separate environm
 - Establish backup frequency, recovery targets, retention/disposition owners and an encrypted-key recovery rehearsal. Test restoration and migration in isolation before approving any change to a persistent environment.
 - Verify redaction at both application and hosting layers, including callback requests. Do not log request bodies, signed links, credentials or seller details. Track bounded error categories, refusals, pending work and cleanup age. Check rate controls and storage quotas under the intended deployment model.
 - Review [dependency findings](dependency-audit.md), verify signed-in owner isolation and sign-out on the intended origin, then record an explicit release decision. An approved private preview would still be separate from a public launch.
+
+## Existing-item browser regression
+
+In the isolated test build, run `npm run test:e2e -- e2e/offer-selection.spec.ts` with a fresh disposable test database and the [walkthrough prerequisites](isolated-walkthrough.md). The test runner pins a synthetic seller and listing for each scenario. An ordinary unpinned draft must show no selection rehearsal.
+
+Four same-title choices exercise SKU selection, both confirmations and the real local persistence rules with a fake seller service. A competing offer and an ambiguous 404 must each stop before a write intent. An explicit empty collection permits a simulated create followed by saved-ID verification in a fresh session. A lost response must leave a seller hold across reload. The test tables belong only to the isolated launcher. These checks cannot establish real seller eligibility or authorize marketplace traffic.
