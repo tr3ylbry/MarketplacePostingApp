@@ -1,8 +1,12 @@
 # Marketplace Posting Assistant
 
-Draft an item once, preview marketplace-specific fields, and explicitly create a Reverb **draft** through your own connected account. The V2 foundation uses Next.js App Router, Better Auth, PostgreSQL/Drizzle and durable private images, preserving the domain and pure marketplace mappers established in PR #1.
+**[V1 · Local listing preparation](docs/v1-readiness.md)**
 
-**No live marketplace publishing or public deployment is included.** Reverb creation is draft-only; eBay supports local-only Sandbox seller connections and read-only listing preparation, not listing writes. Other marketplace output remains manual previews. Development and production-server scripts bind to loopback by default. Public-launch hardening remains separate work.
+Prepare one listing for multiple marketplaces, organize its photos and track where you posted it. When it sells, review the outstanding ads and take them down on each site yourself.
+
+The local app uses Next.js, Better Auth, PostgreSQL and private photo storage. The [interactive sample](docs/private-preview.md) runs offline without an account or storage setup. Use the sample for presentations.
+
+V1 includes an eBay preview. Automated eBay submission and photo transfer are deferred. The optional connected Reverb draft action remains separate from the local walkthrough. No marketplace publishing or public deployment is included.
 
 **[See the illustrated two-minute demo](docs/demo/README.md)** · [Try the interactive sample offline](docs/private-preview.md) · [Rehearse database recovery](docs/release-operations.md)
 

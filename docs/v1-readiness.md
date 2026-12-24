@@ -1,8 +1,25 @@
-# V1 release checklist
+# V1 release decision · Local listing preparation
 
-The immediate target is one privately managed listing with explicit marketplace actions. A passing offline build allows review. It cannot verify a seller account, authorize a marketplace write or establish hosted readiness.
+**Ready for local use and an offline demonstration.** The seller prepares a listing once, reviews destination-specific copy and photos, and records manual posting progress. The seller controls every external ad. A sold status is a reminder to check outstanding ads and never closes them automatically.
 
-[See the synthetic demo](demo/README.md) and [run the recovery rehearsal](release-operations.md). The local release, private hosting and permission to contact a marketplace are separate decisions.
+## What ships
+
+| Local task | What the seller can rely on |
+| --- | --- |
+| Manage inventory | Create, edit, filter and reopen saved items on desktop or mobile. Resolve conflicting edits before saving. |
+| Prepare a handoff | Choose destinations, review warnings, copy listing text and download organized photo bundles. Check the original files for personal details before sharing. |
+| Track a sale | Record manual posting notes separately for each site. After a sale, check each site before clearing its note. |
+| Prepare eBay | Inspect the saved local draft and proposed US offer fields without sending it. No seller connection is needed for the preview. |
+
+**Deferred beyond V1.** Automated eBay submission, inventory changes, photo transfer, publication and remote cleanup remain disabled. The existing-item simulations and prior test-seller results below are engineering evidence only. Another test item, a live offer lookup and resolution of ambiguous responses are not release requirements for this scope. Any later integration must retain the [existing safeguards](ebay-existing-item-offers.md) and receive separate approval.
+
+Existing connected features, including explicit Reverb draft actions and eBay readiness checks, are outside the offline demo. Use only generated data for a presentation. The full application needs its configured services. The standalone sample does not.
+
+## Release evidence
+
+The product baseline is [development merge e85ceae](https://github.com/tr3ylbry/MarketplacePostingApp/commit/e85ceaef1efdee63a1dc29997edc0f5257f8e563). Its [post-merge validation](https://github.com/tr3ylbry/MarketplacePostingApp/actions/runs/51576954749) passed lint, type checking, build, 3,292 unit and component tests, 1,210 database tests and 29 Chromium workflows. Those results cover isolated services and simulated providers. They do not certify a hosted environment or a live account.
+
+For a presentation, open the [offline sample](private-preview.md) or show the [illustrated app walkthrough](demo/README.md). For a local installation, follow the [setup guide](../README.md) and [recovery procedure](release-operations.md). No deployment is part of this release.
 
 ## Local release review
 
