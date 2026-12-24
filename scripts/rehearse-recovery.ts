@@ -1,4 +1,5 @@
 // Synthetic recovery only. No connection string, dump path or container argument.
+import { seedInterruptedOffer, verifyInterruptedOffer } from "./recovery-offer";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -66,6 +67,7 @@ async function seed(pool: Pool): Promise<PhotoArchive> {
     postAttempted: true, expiresAt: deadline,
   });
   await db.insert(schema.imageCleanup).values({ pathname: "synthetic/placeholder", notBefore: deadline });
+  await seedInterruptedOffer(db, saved);
   const archive = { pathname: upload.pathname, digest: fingerprint(png), png: Buffer.from(png) };
   png.fill(0);
   return archive;
@@ -132,7 +134,7 @@ async function verify(pool: Pool, database: string, archive: PhotoArchive) {
   assert.equal(queue[0].pathname, "synthetic/placeholder");
   assert.equal(new Date(queue[0].notBefore).toISOString(), deadline);
   assert(Date.parse(deadline) > Date.now());
-  return saved;
+  return { saved, offer: await verifyInterruptedOffer(db, listing.id) };
 }
 
 let stage = "isolation";
@@ -190,7 +192,8 @@ async function rehearse() {
   assert(stopped);
   console.log(JSON.stringify({ restored: true, dumpAndRestoreMs: restoreMs, migrations: expected.length, guards: guardNames.length,
     photoBytes: true, photoRetention: true, syntheticKey: true, negativeControls: 4,
-    ownerIsolation: true, manualNotes: 1, unresolvedRequests: 1, cleanupDeadlines: 1, stopped: true }));
+    ownerIsolation: true, manualNotes: 1, unresolvedRequests: 1, cleanupDeadlines: 1,
+    unresolvedOffers: 1, sellerHolds: 1, inventoryGuards: 9, consumedActionIndex: true, stopped: true }));
 }
 
 rehearse().catch(() => {

@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { chmod, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { imageVerificationOptions } from "../../scripts/image-verification-options";
@@ -52,7 +52,10 @@ it.each([
 
 it("refuses a symlink and group-readable bundle without accepting their contents", async () => {
   const path = join(directory, "manifest"), link = join(directory, "link");
-  await writeFile(path, json, { mode: 0o640 });
+  await writeFile(path, json, { mode: 0o600 });
+  // A private process umask would strip the group read bit on creation.
+  await chmod(path, 0o640);
+  expect((await stat(path)).mode & 0o777).toBe(0o640);
   expect(() => readPrimaryExecutionPlan(path, realMediaDigest(json))).toThrow();
   await chmod(path, 0o600);
   await symlink(path, link);

@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EBAY_DISCOVERY_SCOPES, EBAY_OAUTH_STATE_SECONDS } from "../../application/ebayConnection";
@@ -49,7 +49,10 @@ it("is default-off and neither opens nor arms for a foreign or overriding databa
 
 it("rejects a non-private or aliased directory and an arm file with an unrecognized envelope", () => {
   const publicDir = join(dir, "public"), alias = join(dir, "alias");
-  mkdirSync(publicDir, { mode: 0o755 });
+  mkdirSync(publicDir, { mode: 0o700 });
+  // Ensure this synthetic directory is non-private even with umask 077.
+  chmodSync(publicDir, 0o755);
+  expect(statSync(publicDir).mode & 0o777).toBe(0o755);
   symlinkSync(dir, alias);
   expect(arm({ ...env, STAGE9B_CALLBACK_DIAGNOSTIC_DIR: publicDir })).toBe(false);
   expect(arm({ ...env, STAGE9B_CALLBACK_DIAGNOSTIC_DIR: alias })).toBe(false);
