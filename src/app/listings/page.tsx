@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { listingService } from "../../application/server";
 import { ListingDashboard } from "../../features/listings/components/ListingDashboard";
 import { ImportLocalListings } from "../../features/listings/components/ImportLocalListings";
@@ -26,7 +25,7 @@ export default async function ListingsPage({ searchParams }: { searchParams: Pro
     if (inventory && inventory.page !== request.page) redirect(inventoryHref(request.query, inventory.page, request.status, request.destination));
   }
   return <section className="panel-stack">
-    <div className="panel panel-stack"><Link className="primary-button" href="/listings/new">Create New Listing</Link><ImportLocalListings /></div>
     <ListingDashboard inventory={inventory} query={request.query} status={request.status} destination={request.destination} error={error} invalidSearch={!!request.error} retryHref={retryHref} />
+    <aside className="import-tools"><ImportLocalListings /></aside>
   </section>;
 }

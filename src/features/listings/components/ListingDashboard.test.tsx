@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, within, fireEvent } from "@testing-library/react";
 import type { InventoryPage, ListingSummary } from "../../../application/inventory";
 import { ListingDashboard } from "./ListingDashboard";
 import { inventoryHref } from "../inventoryNavigation";
@@ -50,4 +50,19 @@ it("offers a real reload link for recoverable inventory failures", () => {
   render(<ListingDashboard query="guitar" error="Inventory unavailable." retryHref="/listings?q=guitar" />);
   expect(screen.getByRole("link", { name: "Try again" })).toHaveAttribute("href", "/listings?q=guitar");
   expect(screen.getByRole("searchbox")).not.toHaveAttribute("aria-invalid");
+});
+
+it("loads only the requested cover and handles missing private photos", async () => {
+  const { container } = render(<ListingDashboard query="" inventory={page({
+    items: [{ ...item, coverId: "cover" }], matchingCount: 1,
+  })} />);
+  expect(container.querySelector(".cover img")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show photos" }));
+  const image = container.querySelector(".cover img")!;
+  expect((image as HTMLImageElement).src).toBe(window.location.origin + "/api/listings/item/images/cover");
+  expect(image).toHaveAttribute("referrerpolicy", "no-referrer");
+  fireEvent.error(image);
+  expect(screen.getByText("Photo unavailable")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Hide photos" }));
+  expect(container.querySelector(".cover")).toBeNull();
 });

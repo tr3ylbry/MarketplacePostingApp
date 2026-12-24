@@ -126,6 +126,7 @@ test("inventory title search, URL pagination/history, owner isolation and final-
   await page.goto("/listings?q=Needle&page=9999");
   await expect(page).toHaveURL("http://127.0.0.1:3100/listings?q=Needle&page=2");
   page.once("dialog", dialog => dialog.accept());
+  await dashboard.locator("summary").click();
   await dashboard.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(page).toHaveURL("http://127.0.0.1:3100/listings?q=Needle");
   await expect(dashboard.getByText("25 matching", { exact: true })).toBeVisible();
@@ -216,4 +217,54 @@ test("manual posting notes and destination filters stay local across sale and re
   await page.goto("/listings?status=sold&destination=manual-notes");
   await expect(inventory.getByText("0 matching", { exact: true })).toBeVisible();
   expect(await counts()).toEqual(before);
+});
+
+test("studio dashboard across desktop and phone sizes with on-demand private covers", async ({ page, context }, testInfo) => {
+  const helpers = (await auth.$context).test;
+  const owner = (await helpers.saveUser(helpers.createUser({ name: "Alex Morgan" }))).id;
+  owners.push(owner);
+  await context.addCookies(await helpers.getCookies({ userId: owner }));
+  const samples = [
+    ["Studio headphones", "active", 145, "#eee6da", '<path d="M117 103V84a53 53 0 0 1 106 0v19" stroke="#313844" stroke-width="12" fill="none"/><rect x="105" y="78" width="35" height="68" rx="14"/><rect x="200" y="78" width="35" height="68" rx="14"/>'],
+    ["Analog delay pedal", "draft", 120, "#daeae6", '<rect x="123" y="21" width="94" height="138" rx="9" fill="#1f756d"/><circle cx="148" cy="47" r="12"/><circle cx="192" cy="47" r="12"/><path stroke="white" stroke-width="3" d="M140 81h60m-53 8h46"/><circle cx="170" cy="126" r="12" fill="silver"/>'],
+    ["Bookshelf speaker", "sold", 210, "#e9e3f1", '<rect x="124" y="18" width="92" height="144" rx="6" fill="#bf8455"/><rect x="132" y="22" width="76" height="136" rx="4"/><circle cx="170" cy="53" r="17" fill="#50555c"/><circle cx="170" cy="112" r="31" stroke="#555" stroke-width="4"/><circle cx="170" cy="112" r="15" fill="#58595e"/>'],
+  ] as const;
+  const photos = new Map<string, string>();
+  for (const [index, [title, status, amount, color, shape]] of samples.entries()) {
+    const listing = listingFixture({ title, askingPrice: { currency: "USD", amount }, selectedPlatforms: ["ebay", "reverb", "offerup"] });
+    await db.insert(schema.listings).values({ ...listingToRows(listing).row, ownerId: owner, status,
+      marketplaceDetails: { ebayCategory: "Audio equipment" }, createdAt: new Date(Date.now() - (index + 1) * 3600000).toISOString() });
+    const id = crypto.randomUUID();
+    await db.insert(schema.listingImages).values({ id, listingId: listing.id, storageProvider: "vercel-blob", pathname: `images/${id}/sample.png`,
+      originalFilename: "sample.png", contentType: "image/png", byteSize: 100, uploadedAt: listing.createdAt, order: 0 });
+    photos.set(`/api/listings/${listing.id}/images/${id}`, `<svg xmlns="http://www.w3.org/2000/svg" width="340" height="180" fill="#242733"><rect width="340" height="180" fill="${color}"/>${shape}</svg>`);
+  }
+  let reads = 0;
+  await context.route("**/*", route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== "http://127.0.0.1:3100") return route.abort();
+    const body = photos.get(url.pathname);
+    if (!body) return route.continue();
+    reads++;
+    return route.fulfill({ contentType: "image/svg+xml", body });
+  });
+  await page.setViewportSize({ width: 1380, height: 1040 });
+  await page.goto("/listings");
+  await expect(page.getByText("$265.00")).toBeVisible();
+  expect(reads).toBe(0);
+  await page.getByRole("button", { name: "Show photos" }).click();
+  await expect.poll(() => reads).toBe(3);
+  await expect(page.locator(".cover img")).toHaveCount(3);
+  await page.screenshot({ path: testInfo.outputPath("inventory.png"), fullPage: true });
+  for (const width of [320, 768, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+  await page.screenshot({ path: testInfo.outputPath("phone.png"), fullPage: true });
+  await page.getByRole("link", { name: "New listing", exact: true }).click();
+  await page.getByRole("button", { name: "eBay", exact: true }).click();
+  await page.screenshot({ path: testInfo.outputPath("picker.png"), fullPage: true });
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page.getByLabel("Title").first()).toBeFocused();
+  await page.screenshot({ path: testInfo.outputPath("editor.png") });
 });

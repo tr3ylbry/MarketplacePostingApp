@@ -64,7 +64,14 @@ export class DrizzleListingRepository implements ListingRepository {
     const predicate = and(eq(listings.ownerId, ownerId), query ? sql`${listings.title} ilike ${pattern} escape '!'` : undefined,
       status ? eq(listings.status, status) : undefined, siteFilter);
     return this.db.transaction(async tx => {
-      const [{ total }] = await tx.select({ total: count() }).from(listings).where(predicate);
+      const [{ total, ...overview }] = await tx.select({
+        total: count(),
+        active: sql<number>`count(*) filter (where ${listings.status} = 'active')`.mapWith(Number),
+        draft: sql<number>`count(*) filter (where ${listings.status} = 'draft')`.mapWith(Number),
+        sold: sql<number>`count(*) filter (where ${listings.status} = 'sold')`.mapWith(Number),
+        openValue: sql<string>`coalesce(sum(${listings.askingPriceAmount}::numeric) filter
+          (where ${listings.status} in ('active', 'draft')), 0)::text`,
+      }).from(listings).where(predicate);
       if (!Number.isSafeInteger(total) || total < 0) throw new Error("Inventory count is unsupported.");
       const totalPages = Math.max(1, Math.ceil(total / INVENTORY_PAGE_SIZE));
       const page = Math.min(requestedPage, totalPages);
@@ -72,15 +79,18 @@ export class DrizzleListingRepository implements ListingRepository {
       const rows = await tx.select({
         id: listings.id, title: listings.title, askingPriceAmount: listings.askingPriceAmount, currency: listings.currency,
         selectedPlatforms: listings.selectedPlatforms, status: listings.status, condition: listings.condition, createdAt: listings.createdAt, updatedAt: listings.updatedAt,
+        coverId: sql<string | null>`(select ${listingImages.id} from ${listingImages}
+          where ${listingImages.listingId} = ${listings.id} and ${listingImages.storageProvider} = 'vercel-blob'
+          order by ${listingImages.order} limit 1)`,
         categoryLabel: sql<string>`coalesce(nullif(${listings.marketplaceDetails}->>'ebayCategory', ''),
           nullif(${listings.marketplaceDetails}->>'offerupCategory', ''), nullif(${listings.marketplaceDetails}->>'facebookCategory', ''),
           nullif(${listings.marketplaceDetails}->>'craigslistCategory', ''), nullif(${listings.marketplaceDetails}->>'reverbCategory', ''), 'No Category')`,
       }).from(listings).where(predicate).orderBy(desc(listings.createdAt), asc(listings.id))
         .limit(INVENTORY_PAGE_SIZE).offset((page - 1) * INVENTORY_PAGE_SIZE);
-      return { items: rows.map(row => ({ id: row.id, title: row.title,
+      return { items: rows.map(row => ({ id: row.id, title: row.title, coverId: row.coverId,
         askingPrice: moneySchema.parse({ amount: Number(row.askingPriceAmount), currency: row.currency }),
         selectedPlatforms: row.selectedPlatforms, status: row.status, condition: row.condition, createdAt: new Date(row.createdAt).toISOString(), updatedAt: new Date(row.updatedAt).toISOString(), categoryLabel: row.categoryLabel,
-      })), query, page, pageSize: INVENTORY_PAGE_SIZE, totalPages, matchingCount: total };
+      })), query, page, pageSize: INVENTORY_PAGE_SIZE, totalPages, matchingCount: total, overview };
     }, { isolationLevel: "repeatable read", accessMode: "read only" });
   }
 
