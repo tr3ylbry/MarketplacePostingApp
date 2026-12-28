@@ -10,11 +10,10 @@ export default function App() {
     <main className="app-shell">
       <section className="hero">
         <p className="eyebrow">Marketplace Posting Assistant</p>
-        <h1>Create once, tailor per marketplace, track what is live.</h1>
+        <h1>Draft once, preview for eBay and Reverb.</h1>
         <p className="hero-copy">
-          This V1 keeps everything local. You draft one source listing, flip
-          through marketplace-specific previews, and keep a lightweight
-          dashboard of active items.
+          This prototype saves drafts in this browser. It keeps photo filenames,
+          not the images, and never publishes a listing.
         </p>
       </section>
 
