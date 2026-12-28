@@ -1,81 +1,30 @@
 # Marketplace Posting Assistant
 
-An app that will allow the user to automate a flow posting to Ebay, Craigslist, Facebook Marketplace, OfferUp, &amp; Reverb if applicable (for music related gear).
-V1 is a local-first TypeScript app for drafting one listing, formatting it for each marketplace, and tracking where it has been posted.
+Prepare one listing, tailor it for different marketplaces and keep track of where it was posted. When the item sells, the seller still decides which ads to remove.
 
-## Recommended Stack
+**[See a two-minute walkthrough](https://github.com/tr3ylbry/MarketplacePostingApp/blob/25f8431f13a558dac8e9c665b95f571a4742ec37/docs/demo/README.md)** · [Full-stack architecture](https://github.com/tr3ylbry/MarketplacePostingApp/blob/25f8431f13a558dac8e9c665b95f571a4742ec37/docs/architecture.md) · [Local release scope](https://github.com/tr3ylbry/MarketplacePostingApp/blob/25f8431f13a558dac8e9c665b95f571a4742ec37/docs/v1-readiness.md)
 
-- `React + Vite + TypeScript` for a fast local UI with minimal ceremony.
-- `localStorage` for V1 persistence so we can stay fully local and avoid premature backend work.
-- `Vitest` for fast unit tests around domain logic.
-- `Electron` later, only if you want a native desktop shell. The React app can be reused inside Electron when that time comes.
+The walkthrough follows a chorus pedal from saved inventory to a sale. It uses generated records and simulated services. No account or live ad is involved.
 
-## Why Start As A Local Web App
+## Which version am I looking at?
 
-- Simplest path to a working interface.
-- Easier debugging and testing than Electron on day one.
-- Lets us validate the workflow before taking on desktop packaging.
+| Location | What it demonstrates |
+| --- | --- |
+| `main`, this page | The earlier React and Vite prototype. Draft locally, switch between eBay and Reverb previews, and copy formatted fields. |
+| [Full-stack snapshot](https://github.com/tr3ylbry/MarketplacePostingApp/tree/25f8431f13a558dac8e9c665b95f571a4742ec37) from `tbryant/dev` | A Next.js application with account-scoped inventory, PostgreSQL, private photos and explicit handling of stale edits. Follow that snapshot's setup, not the commands below. |
 
-## Electron vs Local Web App
+The full-stack version has a separate [offline sample](https://github.com/tr3ylbry/MarketplacePostingApp/blob/25f8431f13a558dac8e9c665b95f571a4742ec37/docs/private-preview.md) and [recovery guide](https://github.com/tr3ylbry/MarketplacePostingApp/blob/25f8431f13a558dac8e9c665b95f571a4742ec37/docs/release-operations.md). Local preparation is distinct from connected Reverb draft actions. An eBay preview is not a published offer. This is not a live cross-posting service.
 
-- Local web app: fastest to build, simplest maintenance, ideal for a personal workflow tool.
-- Electron: better if you later want native menus, notifications, filesystem integration, or packaged distribution.
+## Reviewing the earlier prototype
 
-The current structure keeps domain logic framework-agnostic so we can wrap it with Electron later without rewriting the adapters.
+**Known installation issue on `main`:** the [lockfile](package-lock.json) pairs Vite 8.0.8 with `@vitejs/plugin-react` 4.7.0, which declares support only through Vite 7. A clean-install dry run with npm 11.16.0 fails dependency resolution. For a working tour without a local installation, use the [illustrated walkthrough](https://github.com/tr3ylbry/MarketplacePostingApp/blob/25f8431f13a558dac8e9c665b95f571a4742ec37/docs/demo/README.md). There is no need to force an install.
 
-## Architecture
+In an existing compatible prototype environment, run `npm run dev` and open the local address Vite prints. Enter a fictional item, select the listing and switch previews. Refresh in the same browser profile to check persistence. Data lives in browser storage. Clearing site data can remove it; it is not synced across devices.
 
-### App Layers
+## Why adapters?
 
-- `src/domain`: listing types, validation, and status helpers.
-- `src/platforms`: platform adapter contract and formatter implementations.
-- `src/storage`: local persistence for listings.
-- `src/features/listings`: listing creation form and basic dashboard UI.
+A listing's price and condition shouldn't change just because the seller switched marketplaces. A title or description can still be formatted differently for each destination. Compare the [listing rules](src/domain/listing.ts), [adapters](src/platforms/index.ts) and [preview component](src/features/listings/components/PlatformPreview.tsx). The [storage layer](src/storage/listingsStorage.ts) handles persistence separately.
 
-### Core Flow
+The prototype's test and build scripts are `npm test` and `npm run build`. Both require a working dependency setup.
 
-1. Create one canonical listing.
-2. Store it locally.
-3. Generate platform-specific views through adapters.
-4. Track posted URLs and renewal status separately from the source listing.
-
-## Initial Project Structure
-
-```text
-src/
-  app/
-    App.tsx
-  domain/
-    listing.ts
-  features/
-    listings/
-      components/
-        ListingForm.tsx
-        ListingDashboard.tsx
-        PlatformPreview.tsx
-      hooks/
-        useListings.ts
-  platforms/
-    ebay.ts
-    index.ts
-    types.ts
-  storage/
-    listingsStorage.ts
-  test/
-    setup.ts
-  main.tsx
-  styles.css
-```
-
-## V1 Scope
-
-- Create and save a listing locally.
-- Preview an eBay-formatted version.
-- Track active listings in a simple dashboard.
-
-## Next Suggested Steps
-
-1. Add more platform adapters.
-2. Add posting records with URLs and renewal reminders in the UI.
-3. Introduce image upload persistence beyond local file names.
-4. Optionally wrap the app in Electron once the workflow feels right.
+Tests cover the listing domain and both formatters. They do not demonstrate marketplace submission. When describing a bug, include the branch, a synthetic listing and the expected output. Never include seller records, photos with identifying details or account tokens.
