@@ -27,7 +27,15 @@ Replace that path with a new owner-controlled output in an existing private dire
 
 Only two operational modes exist: explicit verification and separate local cleanup. They require the executing script’s own repository root and a clean tracked checkout at the approved40-character commit. Required operational modules must already belong to that commit. Untracked source under scripts/src/drizzle—including ignored import shadows—is refused; the original root workspace remains untouched. Git, migrations and ignored configuration are resolved from the executing tree, never another caller-selected checkout. No branch name substitutes for the approved commit. The entry point checks again before loading operation code, before confirmation and after derivation, before the workflow's final SQL authorizations. No asynchronous Git/context read is inserted after those authorizations. Run from the repository root and keep the checkout/dependencies unchanged for the whole operation; source control and a remote service are not one atomic system.
 
-Both modes use the existing exact `https://127.0.0.1:3000` auth origin and validated loopback PostgreSQL parser. The expected database name must match the connection URL and `current_database()`. The current verifier requires all 16 committed migration hashes and timestamps (0000–0015) to match the actual journal, with no missing, extra or mismatched row. It never applies or repairs migrations. Earlier application records are historical evidence. At the latest recorded checkpoint, 0015 is not applied to development. Applying it and verifying the intended journal before any future real run require separate authorization.
+### Database journal check
+
+Both modes use the existing exact `https://127.0.0.1:3000` auth origin and validated loopback PostgreSQL parser. The expected database name must match the connection URL and `current_database()`.
+
+Use the [committed journal](../drizzle/meta/_journal.json) and [verifier](../scripts/image-verification-context.ts) **from the approved checkout**. The database must have exactly the same rows in order, with every migration hash and timestamp matching. A matching final timestamp or row count alone is not enough.
+
+For reference, [unified main at 6e348ef](https://github.com/tr3ylbry/MarketplacePostingApp/blob/6e348ef022959c57c567371a3aed68fa9a02dd78/drizzle/meta/_journal.json) has 18 entries (0000–0017). The earlier 15- and 16-entry checkpoints are historical. No source count establishes which migrations have actually been applied. Stop on any discrepancy. The operator never applies or repairs migrations; any database change requires separate approval.
+
+### Remaining preflight checks
 
 The diagnostic pools replace optional startup settings with fixed five-second statement/lock limits; the session pool additionally enforces read-only transactions. Both have five-second connection/query bounds. Client timeouts do not prove server work stopped or a commit failed; uncertainty cannot restore request allowance. Legacy manual/app configuration is unchanged. Genuine signed Better Auth GET validation uses `deferSessionRefresh`, disabled cookie cache and refresh, with Secure cookie naming. The workflow calls that API again through the same read-only reader. Submitted owner/session IDs are not authentication.
 
