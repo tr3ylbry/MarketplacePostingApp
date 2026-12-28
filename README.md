@@ -1,6 +1,6 @@
 # Marketplace Posting Assistant
 
-**[V1 · Local listing preparation](docs/v1-readiness.md)**
+**[Full-stack V1 · Local listing preparation](docs/v1-readiness.md)** · [Two-minute walkthrough](docs/demo/README.md) · [Architecture](docs/architecture.md)
 
 Prepare one listing for multiple marketplaces, organize its photos and track where you posted it. When it sells, review the outstanding ads and take them down on each site yourself.
 
@@ -8,9 +8,17 @@ The local app uses Next.js, Better Auth, PostgreSQL and private photo storage. T
 
 V1 includes an eBay preview. Automated eBay submission and photo transfer are deferred. The optional connected Reverb draft action remains separate from the local walkthrough. No marketplace publishing or public deployment is included.
 
-**[See the illustrated two-minute demo](docs/demo/README.md)** · [Try the interactive sample offline](docs/private-preview.md) · [Rehearse database recovery](docs/release-operations.md)
+### Which version should I use?
 
-**Start with the [system architecture guide](docs/architecture.md)** for the system map, database model, security boundaries and integration lifecycle. This README covers development and operations; the [Reverb guide](docs/reverb-drafts.md) covers provider-specific behavior. Stage 7 documents the implemented foundation without adding runtime features.
+| Goal | Starting point | Data boundary |
+| --- | --- | --- |
+| Review the product | [Illustrated walkthrough](docs/demo/README.md) or [offline sample](docs/private-preview.md) | Synthetic inventory, simulated responses. No seller account. |
+| Work on the application | [Full-stack setup](#development) and [validation](#validation) in this checkout | Sign-in, owner-scoped database records and private uploads. [Reverb drafts](docs/reverb-drafts.md) are a separate connected action. |
+| Revisit the original idea | Browser prototype at `513b4b5a12fd`; open it in a separate checkout and follow its README | Vite, eBay and Reverb text previews, browser storage and photo filenames only. |
+
+The browser prototype and the full-stack app share a listing model, not a runtime. The prototype is preserved in Git history. Its Vite plug-in and lockfile do not belong in the Next.js application. Older references to V1/V2 **storage** describe record formats, not product releases.
+
+**Bringing a draft forward?** Back up the original browser data. Use [Import local listings](#import-existing-browser-listings) from the same browser profile and origin, after checking the signed-in account. Review the selected marketplaces and reattach original photo files as needed. Import does not publish, delete the browser copy or overwrite an existing ID. For operational recovery, see the [rehearsal guide](docs/release-operations.md).
 
 ## One listing, several marketplaces
 

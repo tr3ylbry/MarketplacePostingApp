@@ -318,6 +318,39 @@ test("explicit Reverb actions create, check, delete and replace; passive navigat
   await expect(page.getByText("Not connected", { exact: true })).toBeVisible();
 });
 
+test("a browser prototype draft imports only on request and cannot overwrite the saved listing", async ({ page }) => {
+  // The Vite prototype wrote a bare array, before the versioned storage envelope.
+  const key = "marketplace-posting-assistant:listings";
+  const draft = {
+    id: crypto.randomUUID(), title: "Midnight chorus pedal", price: 85, status: "draft",
+    description: "A clean chorus pedal with original box.", category: "Effects", condition: "Good",
+    brand: "Sample", model: "Midnight", year: "", finish: "", manufacturerCountry: "",
+    subcategory: "", additionalSubcategory: "", youtubeLink: "", purchasePrice: "", shippingRate: "",
+    imageNames: [], postingRecords: [],
+    createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+  ownedIds.add(draft.id);
+  await page.goto("/listings");
+  const saveDraft = (price: number) => page.evaluate(({ key, data }) => localStorage.setItem(key, data),
+    { key, data: JSON.stringify([{ ...draft, price }]) });
+  const importButton = page.getByRole("button", { name: "Import local listings" });
+  const notice = page.getByRole("status").filter({ hasText: "Imported" });
+  const item = page.getByRole("link", { name: draft.title, exact: true });
+  await saveDraft(draft.price);
+  await page.reload();
+  await expect(item).toHaveCount(0);
+  await importButton.click();
+  await expect(notice).toContainText("Imported 1; skipped 0");
+  await page.reload();
+  await expect(item).toBeVisible();
+  expect(await page.evaluate(k => localStorage.getItem(k), key)).toBe(JSON.stringify([draft]));
+  await saveDraft(50);
+  await importButton.click();
+  await expect(notice).toContainText("Imported 0; skipped 1");
+  const saved = await pool.query("SELECT owner_id, asking_price_amount, currency FROM listings WHERE id = $1", [draft.id]);
+  expect(saved.rows).toEqual([{ owner_id: userId, asking_price_amount: "85", currency: "USD" }]);
+});
+
 test("explicit local import persists and repeated import skips existing records", async ({ page }) => {
   const listing = listingFixture({ title: "Imported E2E Guitar" });
   ownedIds.add(listing.id);
