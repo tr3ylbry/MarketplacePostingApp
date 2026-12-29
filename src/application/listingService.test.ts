@@ -106,7 +106,30 @@ it.each(["askingPrice", "shippingRate", "acquisitionCost"])("rejects fractional 
   const input = { ...listing, [field]: { amount: 9.999, currency: "USD" } };
   await expect(service.createListing(ownerId, input)).rejects.toThrow();
   await expect(service.updateListing(ownerId, listing.id, input, listing.updatedAt)).rejects.toThrow();
+  await expect(service.importListings(ownerId, [input])).rejects.toThrow();
   expect(repository.create).not.toHaveBeenCalled();
   expect(repository.getById).not.toHaveBeenCalled();
   expect(repository.update).not.toHaveBeenCalled();
+  expect(repository.importListings).not.toHaveBeenCalled();
+});
+
+it("checks historical override prices and the whole batch before importing", async () => {
+  const { service, repository } = setup();
+  const listing = listingFixture();
+  listing.marketplaceListings = [{ id: "legacy", listingId: listing.id, marketplace: "ebay", status: "draft",
+    priceOverride: { amount: 0.001, currency: "USD" } }];
+  await expect(service.importListings(ownerId, [listingFixture(), listing])).rejects.toThrow();
+  expect(repository.importListings).not.toHaveBeenCalled();
+});
+
+it("keeps usable legacy IDs exact and refuses IDs that cannot be reopened", async () => {
+  const { service, repository } = setup();
+  const listing = listingFixture();
+  for (const id of [" legacy", "legacy ", "x".repeat(201), ".", "..", "new", "a\u0000b", "a\uD800"]) {
+    await expect(service.importListings(ownerId, [{ ...listing, id }])).rejects.toThrow();
+  }
+  expect(repository.importListings).not.toHaveBeenCalled();
+  const valid = { ...listing, id: "🎸".repeat(100) };
+  await service.importListings(ownerId, [valid]);
+  expect(repository.importListings).toHaveBeenCalledWith(ownerId, [valid]);
 });

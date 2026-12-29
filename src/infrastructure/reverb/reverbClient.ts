@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { providerStateSchema } from "../../domain/marketplaceListing";
-import { ReverbProviderError, type ReverbEnvironment, type ReverbGateway, type ReverbPayload } from "../../application/reverbGateway";
+import { ReverbProviderError, reverbItemUrl, type ReverbEnvironment, type ReverbGateway, type ReverbPayload } from "../../application/reverbGateway";
 
 export const reverbHosts = { sandbox: "https://sandbox.reverb.com", live: "https://api.reverb.com" } as const;
 export function reverbEnvironment(): ReverbEnvironment {
@@ -69,13 +69,7 @@ export class ReverbClient implements ReverbGateway {
   }
   private remote(value: unknown) {
     const row = this.parse(remoteSchema, value);
-    const webHost = this.environment === "sandbox" ? "https://sandbox.reverb.com" : "https://reverb.com";
-    let url: string | undefined;
-    if (row._links?.web) {
-      try { const candidate = new URL(row._links.web.href, webHost);
-        if (candidate.origin === webHost && !candidate.username && !candidate.password && !candidate.search && !candidate.hash && candidate.pathname.startsWith("/item/")) url = candidate.href;
-      } catch { /* Omit untrusted links. */ }
-    }
+    const url = reverbItemUrl(this.environment, row._links?.web?.href);
     return { id: row.id, sku: row.sku, state: row.state.slug, ...(url ? { url } : {}) };
   }
   async findBySku(token: string, sku: string) {

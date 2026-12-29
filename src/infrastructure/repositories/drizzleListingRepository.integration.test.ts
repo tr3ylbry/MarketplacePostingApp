@@ -50,9 +50,24 @@ it("persists service-created listings and publications with omitted optional fie
   const created = await service.createListing(ownerId, { ...listingFixture(), acquisitionCost: undefined, shippingRate: undefined, imageNames: ["one.jpg"] });
   ownedIds.add(created.id);
   expect(await repository.getById(ownerId, created.id)).toEqual(created);
-  const publication = createMarketplaceListing(created.id, "reverb");
-  await repository.update(ownerId, { ...created, marketplaceListings: [publication] }, created.updatedAt);
-  expect((await repository.getById(ownerId, created.id))?.marketplaceListings).toEqual([publication]);
+  const imported = fixture();
+  const publication = createMarketplaceListing(imported.id, "reverb");
+  imported.marketplaceListings = [publication];
+  await service.importListings(ownerId, [imported]);
+  expect((await repository.getById(ownerId, imported.id))?.marketplaceListings).toEqual([publication]);
+});
+it("ordinary repository edits cannot add, replace or remove publication history", async () => {
+  const listing = fixture();
+  await repository.create(ownerId, listing);
+  const original = listing.marketplaceListings[0];
+  const replacement = { ...original, externalListingId: "unrelated" };
+  let version = listing.updatedAt;
+  for (const marketplaceListings of [[], [replacement, createMarketplaceListing(listing.id, "reverb")]]) {
+    const updatedAt = new Date(Date.parse(version) + 1).toISOString();
+    await repository.update(ownerId, { ...listing, updatedAt, marketplaceListings }, version);
+    expect(await repository.getById(ownerId, listing.id)).toEqual({ ...listing, updatedAt });
+    version = updatedAt;
+  }
 });
 it("persists listing edits without allowing filename input to reorder images or change publication history", async () => {
   const listing = fixture();

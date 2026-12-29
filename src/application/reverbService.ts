@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { isClosedListing } from "../domain/listing";
+import type { MarketplaceListing } from "../domain/marketplaceListing";
 import type { ListingRepository } from "./listingRepository";
 import { ListingUnavailableError } from "./listingRepository";
 import { ownerIdSchema } from "./owner";
-import { ReverbDraftError, ReverbProviderError, type ReverbEnvironment, type ReverbGateway, type ReverbRemoteListing } from "./reverbGateway";
+import { ReverbDraftError, ReverbProviderError, reverbItemUrl, type ReverbEnvironment, type ReverbGateway, type ReverbRemoteListing } from "./reverbGateway";
 import type { DraftClaim, EncryptedCredential, ManagementClaim, ReverbConnection, ReverbRepository } from "./reverbRepository";
 import { reverbDraftPayload, reverbSku } from "./reverbDraft";
 import type { ProviderImageAccess } from "./imageStorage";
@@ -43,7 +44,8 @@ export function createReverbService(repo: ReverbRepository, listings: ListingRep
   }
   async function localState(owner: string, id: string) {
     const listing = await owned(owner, id); const c = await repo.connection(owner, environment);
-    const publication = listing.marketplaceListings.find(p => p.marketplace === "reverb" && p.providerEnvironment === environment && p.providerShopId === c?.shopId);
+    const record = c && listing.marketplaceListings.find(p => p.marketplace === "reverb" && p.providerEnvironment === environment && p.providerShopId === c.shopId);
+    const publication: MarketplaceListing | undefined = record ? { ...record, externalUrl: reverbItemUrl(environment, record.externalUrl) } : undefined;
     return { environment, connected: !!c && !c.needsReconnect, shopName: c?.shopName, publication, closed: isClosedListing(listing.status) };
   }
   function match(claim: ManagementClaim, sku: string, matches: ReverbRemoteListing[]) {

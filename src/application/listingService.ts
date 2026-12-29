@@ -1,7 +1,7 @@
 import { manualPostPrefix, manualSiteSchema } from "../domain/marketplaceListing";
-import { parseListingAmount } from "../domain/money";
+import { parseListingAmount, type Money } from "../domain/money";
 import { z } from "zod";
-import { createListing, listingInputSchema, listingSchema, listingStatusSchema, updateListing } from "../domain/listing";
+import { createListing, listingInputSchema, listingSchema, listingStatusSchema, updateListing, type Listing } from "../domain/listing";
 import { imagesFromNames } from "../domain/listingImage";
 import { ListingConflictError, type ListingRepository } from "./listingRepository";
 import { ownerIdSchema, type OwnerId } from "./owner";
@@ -10,11 +10,21 @@ import { cleanupObjects } from "./imageService";
 import { inventoryQuerySchema } from "./inventory";
 
 const idSchema = z.string().trim().min(1).max(200);
+const validAmount = (money?: Money) => !money || parseListingAmount(money.amount) === money.amount;
+const validListingAmounts = (values: Pick<Listing, "askingPrice" | "shippingRate" | "acquisitionCost">) =>
+  [values.askingPrice, values.shippingRate, values.acquisitionCost].every(validAmount);
+const amountError = "Use USD amounts with at most two decimal places.";
 export const listingMutationSchema = listingInputSchema.extend({
   imageNames: z.array(z.string().min(1).max(255)).max(40).default([]),
-}).refine(values => [values.askingPrice, values.shippingRate, values.acquisitionCost]
-  .every(money => !money || parseListingAmount(money.amount) === money.amount),
-"Use USD amounts with at most two decimal places.");
+}).refine(validListingAmounts, amountError);
+
+// Preserve identity exactly. Trimming an import could address a different
+// listing, and reserved path segments cannot open the imported record.
+const importedListingSchema = listingSchema
+  .refine(({ id }) => idSchema.safeParse(id).data === id && ![".", "..", "new"].includes(id)
+    && !/[\p{Cc}\p{Cs}]/u.test(id), "Invalid listing identifier.")
+  .refine(validListingAmounts, amountError)
+  .refine(listing => listing.marketplaceListings.every(row => validAmount(row.priceOverride)), amountError);
 
 export function createListingService(repository: ListingRepository, storage?: ImageStorage) {
   return {
@@ -58,7 +68,7 @@ export function createListingService(repository: ListingRepository, storage?: Im
     async importListings(ownerId: OwnerId, input: unknown) {
       ownerIdSchema.parse(ownerId);
       // Explicit import is the only mutation accepting preserved IDs/history.
-      const listings = z.array(listingSchema).max(100).parse(input);
+      const listings = z.array(importedListingSchema).max(100).parse(input);
       if (listings.some(listing => listing.marketplaceListings.some(row => row.id.startsWith(manualPostPrefix)))) {
         throw new z.ZodError([{ code: "custom", path: ["marketplaceListings"], message: "Reserved local note identifier." }]);
       }
