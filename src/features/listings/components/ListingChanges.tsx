@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { parseListingAmount } from "../../../domain/money";
 import type { Listing } from "../../../domain/listing";
 import type { CreateListingInput } from "../listingFormInput";
@@ -35,7 +35,7 @@ export function ListingChanges({ base, latest, draft, apply, cancel }: {
   apply: (merged: CreateListingInput) => void; cancel: () => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => { heading.current?.focus(); }, []);
+  useLayoutEffect(() => { heading.current?.focus(); }, []);
   const [choices, setChoices] = useState<Partial<Record<Field, "mine" | "saved">>>({});
   const saved = toFormInput(latest), original = toFormInput(base);
   const changed = changedFields(base, latest);
