@@ -205,6 +205,46 @@ it("rejects edits made during image signing before granting permission to POST",
   });
   await expect(service.createDraft(a, (await review()).reviewId)).rejects.toThrow("stale"); expect(gateway.createDraft).not.toHaveBeenCalled();
 });
+it("stops an expired review after signing even while the worker lease is valid", async () => {
+  const { reviewId } = await review();
+  images.createProviderReadAccess.mockImplementationOnce(async () => {
+    await db.update(schema.reverbDraftRequests).set({ expiresAt: "2000-01-01T00:00:00.000Z" })
+      .where(eq(schema.reverbDraftRequests.id, reviewId));
+    return "https://private.example/photo";
+  });
+  await expect(service.createDraft(a, reviewId)).rejects.toThrow("stale");
+  const [row] = await db.select().from(schema.reverbDraftRequests).where(eq(schema.reverbDraftRequests.id, reviewId));
+  expect(row.postAttempted).toBe(false);
+  expect(gateway.createDraft).not.toHaveBeenCalled();
+});
+it("evaluates the lease after waiting for the request lock", async () => {
+  const { reviewId } = await review();
+  const claim = await repo.claim(a, "sandbox", reviewId);
+  const blocker = await pool.connect();
+  let pending: Promise<unknown> | undefined;
+  try {
+    await blocker.query("BEGIN");
+    const { rows: [lock] } = await blocker.query("SELECT pg_backend_pid() AS pid FROM reverb_draft_requests WHERE review_id=$1 FOR UPDATE", [reviewId]);
+    pending = repo.markPosting(claim).catch(error => error);
+    await vi.waitFor(async () => {
+      const { rows: [result] } = await pool.query(`SELECT EXISTS (
+        SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND $1::int=ANY(pg_blocking_pids(pid))
+      ) AS waiting`, [lock.pid]);
+      expect(result.waiting).toBe(true);
+    });
+    // This timestamp is later than the blocked statement's start and already
+    // expired when the worker can finally acquire the lock.
+    await blocker.query("UPDATE reverb_draft_requests SET lease_until=date_trunc('milliseconds',clock_timestamp()) WHERE review_id=$1", [reviewId]);
+    await blocker.query("COMMIT");
+    expect(await pending).toMatchObject({ message: expect.stringContaining("stale") });
+    const [row] = await db.select().from(schema.reverbDraftRequests).where(eq(schema.reverbDraftRequests.id, reviewId));
+    expect(row.postAttempted).toBe(false);
+  } finally {
+    await blocker.query("ROLLBACK");
+    blocker.release();
+    await pending;
+  }
+});
 it("serializes concurrent draft clicks without holding DB transactions during remote I/O", async () => {
   let unblock!: () => void; let entered!: () => void;
   const started = new Promise<void>(resolve => { entered = resolve; }), release = new Promise<void>(resolve => { unblock = resolve; });
@@ -230,6 +270,50 @@ it("SKU is stable across edits and bounded ASCII", async () => {
 const remoteDraft = (id = "remote-1", state = "draft") => ({ id, state, sku: reverbSku(listingId) });
 const publication = async () => (await listings.getById(a, listingId))!.marketplaceListings[0];
 const create = async () => service.createDraft(a, (await review()).reviewId);
+it.each(["create", "refresh"])("never moves another owner's imported history during %s", async operation => {
+  const other = listingFixture();
+  const oldId = `reverb:sandbox:${listingId}`;
+  other.marketplaceListings = [{ id: oldId, listingId: other.id, marketplace: "ebay", status: "published",
+    externalListingId: "legacy", publishedAt: other.updatedAt }];
+  await listings.importListings(b, [other]);
+  try {
+    if (operation === "create") await create();
+    else { remotes = [remoteDraft()]; await service.refresh(a, listingId); }
+    const current = await publication();
+    expect(current).toMatchObject({ listingId, providerShopId: "shop-a", externalListingId: "remote-1" });
+    expect(current.id).not.toBe(oldId);
+    await service.refresh(a, listingId);
+    expect((await publication()).id).toBe(current.id);
+    expect(await listings.getById(b, other.id)).toEqual(other);
+  } finally { await listings.delete(b, other.id); }
+});
+it("refuses to adopt another shop's confirmed history after replacing the connection", async () => {
+  await create();
+  const original = await publication();
+  gateway.shop.mockResolvedValueOnce({ id: "shop-b", name: "Shop B", shippingProfiles: [] });
+  await service.connect(a, "fake-reverb-shop-b");
+  vi.clearAllMocks();
+  expect((await service.localState(a, listingId)).publication).toBeUndefined();
+  await expect(service.refresh(a, listingId)).rejects.toThrow("manual identity resolution");
+  await expect(service.deleteDraft(a, listingId)).rejects.toThrow("manual identity resolution");
+  expect(await publication()).toEqual(original);
+  expect(gateway.findBySku).not.toHaveBeenCalled();
+  expect(gateway.deleteDraft).not.toHaveBeenCalled();
+});
+it("filters stored links by shop environment without mutating historical records or contacting Reverb", async () => {
+  const id = crypto.randomUUID();
+  const externalUrl = "https://reverb.com/item/123";
+  await db.insert(schema.marketplaceListings).values({ id, listingId, marketplace: "reverb", status: "draft",
+    providerShopId: "shop-a", providerEnvironment: "sandbox", externalUrl });
+  vi.clearAllMocks();
+  const state = await service.localState(a, listingId);
+  expect(state.publication?.id).toBe(id);
+  expect(state.publication?.externalUrl).toBeUndefined();
+  expect((await publication()).externalUrl).toBe(externalUrl);
+  await db.update(schema.marketplaceListings).set({ externalUrl: "/item/123" }).where(eq(schema.marketplaceListings.id, id));
+  expect((await service.localState(a, listingId)).publication?.externalUrl).toBe("https://sandbox.reverb.com/item/123");
+  for (const call of Object.values(gateway)) expect(call).not.toHaveBeenCalled();
+});
 it.each(["create", "refresh"])("preserves unlinked legacy history while allowing %s", async operation => {
   const legacyId = crypto.randomUUID();
   await db.insert(schema.marketplaceListings).values({ id: legacyId, listingId, marketplace: "reverb", status: "published", publishedAt: "2020-01-01T00:00:00.000Z" });
