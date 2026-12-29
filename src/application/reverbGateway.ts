@@ -1,4 +1,17 @@
 export type ReverbEnvironment = "sandbox" | "live";
+
+// Apply the same item-link policy to fresh responses and stored history.
+export function reverbItemUrl(environment: ReverbEnvironment, href?: string) {
+  if (!href) return undefined;
+  const host = environment === "sandbox" ? "https://sandbox.reverb.com" : "https://reverb.com";
+  try {
+    const url = new URL(href, host);
+    if (url.origin === host && !url.username && !url.password && !url.href.includes("?") && !url.href.includes("#")
+      && url.pathname.startsWith("/item/") && url.pathname.length > "/item/".length) return url.href;
+  } catch { /* Leave malformed links out of the result. */ }
+  return undefined;
+}
+
 export interface ReverbOption { id: string; name: string }
 export interface ReverbShop extends ReverbOption { shippingProfiles: ReverbOption[] }
 export interface ReverbRemoteListing { id: string; sku: string; state: string; url?: string }

@@ -109,14 +109,10 @@ export class DrizzleListingRepository implements ListingRepository {
   async update(ownerId: OwnerId, listing: Listing, expectedUpdatedAt: string) {
     ownerIdSchema.parse(ownerId);
     const { row } = listingToRows(listing);
-    await this.db.transaction(async tx => {
-      const changed = await tx.update(listings).set(row)
-        .where(and(eq(listings.ownerId, ownerId), eq(listings.id, listing.id), eq(listings.updatedAt, expectedUpdatedAt))).returning({ id: listings.id });
-      if (!changed.length) throw new ListingConflictError();
-      await tx.delete(marketplaceListings).where(eq(marketplaceListings.listingId, listing.id));
-      const { publications } = listingToRows(listing);
-      if (publications.length) await tx.insert(marketplaceListings).values(publications);
-    });
+    // Photos, posting notes and provider history have separate write boundaries.
+    const changed = await this.db.update(listings).set(row)
+      .where(and(eq(listings.ownerId, ownerId), eq(listings.id, listing.id), eq(listings.updatedAt, expectedUpdatedAt))).returning({ id: listings.id });
+    if (!changed.length) throw new ListingConflictError();
     return listing;
   }
 

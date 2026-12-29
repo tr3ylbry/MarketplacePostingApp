@@ -80,8 +80,14 @@ describe("Reverb HTTP boundary", () => {
     const request = vi.fn<typeof fetch>().mockResolvedValue(response({ listings: [{ ...remote, state: { slug: state } }] }));
     await expect(new ReverbClient("sandbox", request).findBySku(token, remote.sku)).rejects.toMatchObject({ code: "malformed" });
   });
-  it.each(["https://user:password@sandbox.reverb.com/item/123", "https://sandbox.reverb.com/item/123#secret", "https://sandbox.reverb.com/item/123?token=secret", "https://reverb.com/item/123", "/api/listings/123"])("omits an unsafe or wrong-environment web link", async href => {
+  it.each(["https://user:password@sandbox.reverb.com/item/123", "https://sandbox.reverb.com/item/123#secret", "https://sandbox.reverb.com/item/123?token=secret", "https://reverb.com/item/123", "/api/listings/123",
+    "/item/", "/item/123?", "/item/123#", "https://["])("omits an unsafe or wrong-environment web link", async href => {
     const request = vi.fn<typeof fetch>().mockResolvedValue(response({ listings: [{ ...remote, _links: { web: { href } } }] }));
     expect((await new ReverbClient("sandbox", request).findBySku(token, remote.sku))[0].url).toBeUndefined();
+  });
+  it.each(["sandbox", "live"] as const)("resolves a relative item link on the %s web host", async env => {
+    const request = vi.fn<typeof fetch>().mockResolvedValue(response({ listings: [{ ...remote, _links: { web: { href: "/item/123" } } }] }));
+    expect((await new ReverbClient(env, request).findBySku(token, remote.sku))[0].url)
+      .toBe(env === "sandbox" ? "https://sandbox.reverb.com/item/123" : "https://reverb.com/item/123");
   });
 });

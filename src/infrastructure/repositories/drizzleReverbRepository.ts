@@ -1,4 +1,4 @@
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, gt, sql } from "drizzle-orm";
 import type { Listing } from "../../domain/listing";
 import { ownerIdSchema } from "../../application/owner";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
@@ -11,7 +11,8 @@ type Transaction = Parameters<Parameters<NodePgDatabase<typeof schema>["transact
 const unavailable = () => new ReverbDraftError("Review unavailable or stale. Prepare the draft again.");
 const busy = () => new ReverbDraftError("A draft operation is in progress. Wait two minutes, then reconcile.");
 const connectionWhere = (owner: string, env: ReverbEnvironment) => and(eq(connections.ownerId, owner), eq(connections.environment, env));
-const requestWhere = (review: DraftReview) => and(eq(requests.ownerId, review.ownerId), eq(requests.id, review.id), eq(requests.environment, review.environment));
+const requestWhere = (review: DraftReview) => and(eq(requests.ownerId, review.ownerId), eq(requests.id, review.id),
+  eq(requests.environment, review.environment), eq(requests.listingId, review.listingId), eq(requests.shopId, review.shopId));
 const leaseWhere = (listingId: string, environment: ReverbEnvironment) => and(eq(leases.listingId, listingId), eq(leases.environment, environment));
 const scopedRequest = (listingId: string, environment: ReverbEnvironment) => and(eq(requests.listingId, listingId), eq(requests.environment, environment));
 const identityConflict = () => new ReverbDraftError("Existing Reverb publication needs manual identity resolution.");
@@ -25,6 +26,27 @@ async function activePublication(tx: Transaction, listingId: string, env: Reverb
   if (scoped.length > 1 || scoped.some(p => p.providerEnvironment !== env || p.providerShopId !== shopId)) throw identityConflict();
   return scoped[0];
 }
+
+type Publication = typeof publications.$inferSelect;
+type PublicationChange = Pick<Publication, "status" | "externalListingId" | "externalUrl" | "lastSyncedAt" | "providerState" | "providerCheckedAt">
+  & { publishedAt?: null };
+
+// The parent listing is already owner-locked. A global publication ID can
+// originate in imported history and is never sufficient authority to upsert.
+async function savePublication(tx: Transaction, scope: Pick<DraftReview, "listingId" | "environment" | "shopId">,
+  existing: Publication | undefined, change: PublicationChange) {
+  if (!existing) {
+    await tx.insert(publications).values({ id: crypto.randomUUID(), listingId: scope.listingId,
+      marketplace: "reverb", providerEnvironment: scope.environment, providerShopId: scope.shopId, ...change });
+    return;
+  }
+  const updated = await tx.update(publications).set(change).where(and(
+    eq(publications.id, existing.id), eq(publications.listingId, scope.listingId), eq(publications.marketplace, "reverb"),
+    eq(publications.providerEnvironment, scope.environment), eq(publications.providerShopId, scope.shopId),
+  )).returning({ id: publications.id });
+  if (updated.length !== 1) throw identityConflict();
+}
+
 async function excludeManagement(tx: Transaction, listingId: string, env: ReverbEnvironment) {
   const [lease] = await tx.select().from(leases).where(leaseWhere(listingId, env));
   if (lease && Date.parse(lease.expiresAt) > Date.now()) throw busy();
@@ -94,9 +116,14 @@ export class DrizzleReverbRepository implements ReverbRepository {
     await this.db.transaction(async tx => {
       const listing = await lockOwnedListing(tx, claim.review.ownerId, claim.review.listingId);
       const [c] = await tx.select().from(connections).where(connectionWhere(claim.review.ownerId, claim.review.environment)).for("update");
-      if (!c || c.version !== claim.review.connectionVersion || c.needsReconnect || new Date(listing.updatedAt).toISOString() !== claim.review.listingVersion) throw unavailable();
+      if (!c || c.version !== claim.review.connectionVersion || c.shopId !== claim.review.shopId || c.needsReconnect
+        || new Date(listing.updatedAt).toISOString() !== claim.review.listingVersion) throw unavailable();
+      // Evaluate both deadlines after any lock wait. A claim near the end of
+      // the review window must never extend permission to make a new POST.
+      await tx.select({ id: requests.id }).from(requests).where(requestWhere(claim.review)).for("update");
       const rows = await tx.update(requests).set({ postAttempted: true }).where(and(requestWhere(claim.review), eq(requests.attemptId, claim.attemptId),
-        eq(requests.postAttempted, false), gt(requests.leaseUntil, new Date().toISOString()))).returning({ id: requests.id });
+        eq(requests.postAttempted, false), gt(requests.leaseUntil, sql`clock_timestamp()`), gt(requests.expiresAt, sql`clock_timestamp()`)))
+        .returning({ id: requests.id });
       if (!rows.length) throw unavailable();
     });
   }
@@ -106,11 +133,13 @@ export class DrizzleReverbRepository implements ReverbRepository {
       const [request] = await tx.select().from(requests).where(requestWhere(claim.review)).for("update");
       if (!request || request.attemptId !== claim.attemptId) throw unavailable();
       const now = new Date().toISOString();
-      const [existing] = await tx.select().from(publications).where(and(eq(publications.listingId, claim.review.listingId), eq(publications.marketplace, "reverb"), eq(publications.providerEnvironment, claim.review.environment), eq(publications.providerShopId, claim.review.shopId)));
-      const publication = { id: existing?.id ?? `reverb:${claim.review.environment}:${claim.review.listingId}`, listingId: claim.review.listingId, marketplace: "reverb" as const,
-        status: "draft" as const, externalListingId: remote.id, externalUrl: remote.url ?? null, publishedAt: null, lastSyncedAt: now,
-        providerEnvironment: claim.review.environment, providerShopId: claim.review.shopId, providerState: remote.state, providerCheckedAt: now };
-      await tx.insert(publications).values(publication).onConflictDoUpdate({ target: publications.id, set: publication });
+      const existing = await activePublication(tx, claim.review.listingId, claim.review.environment, claim.review.shopId);
+      if ((existing?.externalListingId && existing.externalListingId !== remote.id)
+        || (request.externalId && request.externalId !== remote.id)) throw identityConflict();
+      await savePublication(tx, claim.review, existing, {
+        status: "draft", externalListingId: remote.id, externalUrl: remote.url ?? null, publishedAt: null, lastSyncedAt: now,
+        providerState: remote.state, providerCheckedAt: now,
+      });
       await tx.update(requests).set({ externalId: remote.id, leaseUntil: null, attemptId: null, postAttempted: true }).where(requestWhere(claim.review));
       await tx.update(listings).set({ updatedAt: new Date(Math.max(Date.now(), Date.parse(listing.updatedAt) + 1)).toISOString() }).where(eq(listings.id, claim.review.listingId));
     });
@@ -164,12 +193,11 @@ export class DrizzleReverbRepository implements ReverbRepository {
       if (remote && claim.externalId && remote.id !== claim.externalId) throw identityConflict();
       if (!remote && !claim.externalId && claim.postAttempted) throw new ReverbDraftError("A previous draft request may have reached Reverb, but no matching listing is currently visible. Check again later before creating another draft.");
       const now = new Date().toISOString();
-      const value = { id: publication?.id ?? `reverb:${claim.environment}:${claim.listingId}`, listingId: claim.listingId,
-        marketplace: "reverb" as const, status: remote?.state === "draft" ? "draft" as const : publication?.status ?? "draft" as const,
+      await savePublication(tx, claim, publication, {
+        status: remote?.state === "draft" ? "draft" : publication?.status ?? "draft",
         externalListingId: remote?.id ?? null, externalUrl: remote?.url ?? null,
-        providerEnvironment: claim.environment, providerShopId: claim.shopId,
-        providerState: remote?.state ?? "missing", providerCheckedAt: now, lastSyncedAt: now };
-      await tx.insert(publications).values(value).onConflictDoUpdate({ target: publications.id, set: value });
+        providerState: remote?.state ?? "missing", providerCheckedAt: now, lastSyncedAt: now,
+      });
       // Only a previously confirmed identity's absence can reset an attempted POST.
       if (remote || claim.externalId) await tx.update(requests).set({ externalId: remote?.id ?? null, postAttempted: !!remote,
         attemptId: null, leaseUntil: null }).where(scopedRequest(claim.listingId, claim.environment));
