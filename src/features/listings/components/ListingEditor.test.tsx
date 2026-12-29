@@ -1,3 +1,4 @@
+import { Profiler } from "react";
 import { imagesFromNames } from "../../../domain/listingImage";
 import { createListingAction } from "../../../app/listings/actions";
 import { removeImageAction } from "../../../app/listings/imageActions";
@@ -10,7 +11,8 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push, replace, refresh: 
 vi.mock("../../../app/listings/actions", () => ({ updateListingAction: update, createListingAction: vi.fn(), deleteListingAction: vi.fn() }));
 vi.mock("../../../app/listings/imageActions", () => ({ prepareImageAction: vi.fn(), finalizeImageAction: vi.fn(), removeImageAction: vi.fn(), reorderImagesAction: vi.fn() }));
 
-beforeEach(() => vi.clearAllMocks());
+// Discard unused once-only replies too, even if a previous assertion failed.
+beforeEach(() => vi.resetAllMocks());
 
 it("blocks a repeated save while the first request is pending", async () => {
   const listing = listingFixture();
@@ -50,7 +52,7 @@ it("starts new contact fields blank rather than copying a developer's personal d
 });
 
 it("keeps edits and shows the server failure instead of claiming a successful save", async () => {
-  update.mockResolvedValue({ ok: false, error: "The listing changed. Reload before saving." });
+  update.mockResolvedValueOnce({ ok: false, error: "The listing changed. Reload before saving." });
   render(<ListingEditor initialListing={listingFixture()} />);
   const title = screen.getByLabelText(/Title/);
   fireEvent.change(title, { target: { value: "Unsaved guitar edit" } });
@@ -86,6 +88,7 @@ it("changes preview destinations only on save and keeps hidden marketplace field
 it("never adopts a concurrent title edit's version on a photo change", async () => {
   const original = listingFixture();
   original.images = imagesFromNames(original.id, ["old.png"]);
+  update.mockResolvedValueOnce({ ok: false, error: "The listing changed. Reload before saving." });
   const newer = { ...original, title: "Other tab", images: [], updatedAt: "2031-01-01T00:00:00.000Z" };
   vi.mocked(removeImageAction).mockResolvedValueOnce({ ok: true, data: newer });
   render(<ListingEditor initialListing={original} />);
@@ -107,12 +110,19 @@ it("requires a choice for conflicting fields and checks the reviewed version on 
   const latest = { ...original, title: "Other copy", updatedAt: "2031-01-01T00:00:00.000Z",
     marketplaceDetails: { ...original.marketplaceDetails, craigslistCity: "Other city" } };
   update.mockResolvedValueOnce({ ok: false, latest }).mockResolvedValueOnce({ ok: false, latest: null, error: "Listing unavailable" });
-  render(<ListingEditor initialListing={original} />);
+  const conflictFocus: boolean[] = [];
+  render(<Profiler id="conflict" onRender={() => {
+    const heading = screen.queryByText("Review newer changes");
+    if (heading) conflictFocus.push(document.activeElement === heading);
+  }}>
+    <ListingEditor initialListing={original} />
+  </Profiler>);
   const title = screen.getByLabelText(/Title/);
   fireEvent.change(title, { target: { value: "My unsaved title" } });
   const save = screen.getByRole("button", { name: "Save Changes" });
   fireEvent.click(save);
   expect(await screen.findByRole("heading", { name: "Review newer changes" })).toHaveFocus();
+  expect(conflictFocus[0]).toBe(true);
   const apply = screen.getByRole("button", { name: "Apply to editor" });
   expect(apply).toBeDisabled();
   fireEvent.click(screen.getByRole("radio", { name: /Latest saved · Other copy/ }));
@@ -279,7 +289,13 @@ it.each(["lost response", "unconfirmed result"])("retains a draft and blocks a d
   const create = vi.mocked(createListingAction);
   if (kind === "lost response") create.mockRejectedValueOnce(new Error("private failure detail"));
   else create.mockResolvedValueOnce({ ok: false, error: "The listing could not be saved. Check the database connection and try again." });
-  render(<ListingEditor initialListing={null} />);
+  const alertFocus: boolean[] = [];
+  render(<Profiler id="unconfirmed" onRender={() => {
+    const error = screen.queryByRole("alert");
+    if (error) alertFocus.push(document.activeElement === error);
+  }}>
+    <ListingEditor initialListing={null} />
+  </Profiler>);
   fireEvent.click(screen.getByRole("button", { name: "eBay" }));
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   const title = screen.getByLabelText(/^Title/);
@@ -290,6 +306,7 @@ it.each(["lost response", "unconfirmed result"])("retains a draft and blocks a d
   fireEvent.click(save);
   const error = await screen.findByRole("alert");
   expect(error).toHaveFocus();
+  expect(alertFocus[0]).toBe(true);
   expect(error).toHaveTextContent("Saving again could create a duplicate");
   expect(error).not.toHaveTextContent(/private failure detail|try again/);
   expect(screen.getByRole("link", { name: "Check inventory in a new tab" })).toHaveAttribute("href", "/listings");
@@ -300,6 +317,29 @@ it.each(["lost response", "unconfirmed result"])("retains a draft and blocks a d
   expect(save).toBeEnabled();
   expect(create).toHaveBeenCalledTimes(1);
   expect(replace).not.toHaveBeenCalled();
+});
+
+it("protects pending edits and clears the unload warning on the first saved frame", async () => {
+  const listing = listingFixture();
+  let finish!: () => void;
+  update.mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ ok: true, data: { ...listing, title: "New guitar" } });
+  }));
+  const leave = () => window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  const cleanExits: boolean[] = [];
+  // Observe the commit itself. A later query can miss a stale listener after paint.
+  render(<Profiler id="editor" onRender={() => {
+    if (screen.queryByText("Saved!")) cleanExits.push(leave());
+  }}>
+    <ListingEditor initialListing={listing} />
+  </Profiler>);
+  fireEvent.change(screen.getByLabelText(/^Title/), { target: { value: "New guitar" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+  expect(leave()).toBe(false);
+  await act(async () => finish());
+  expect(cleanExits[0]).toBe(true);
+  fireEvent.change(screen.getByLabelText(/^Title/), { target: { value: "Another edit" } });
+  expect(leave()).toBe(false);
 });
 
 it("warns about unsaved work on hard navigation, then allows clean exit without prompting", async () => {

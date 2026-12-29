@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useLayoutEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import type { Listing, PlatformSiteKey } from "../../../domain/listing";
 import { createListingAction, updateListingAction, deleteListingAction } from "../../../app/listings/actions";
@@ -36,7 +36,7 @@ export function ListingEditor({ initialListing, template }: { initialListing: Li
   }
   const [error, setError] = useState<string | null>(null);
   const failure = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (error || uncertainCreate) failure.current?.focus();
   }, [error, uncertainCreate]);
 
