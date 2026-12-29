@@ -1,7 +1,7 @@
 /* global self, caches, fetch, Request, URL */
 
 // Increment on every shell change. Let existing tabs finish with their own worker.
-const version = 1;
+const version = 2;
 const scope = new URL("./", self.location.href).href;
 const prefix = `listing-studio-capture:shell:${scope}:v`;
 const cacheName = prefix + version;
@@ -24,6 +24,21 @@ async function install() {
   const cache = await caches.open(cacheName);
   await cache.addAll([...shell].map(publicRequest));
 }
+
+// A worker can survive storage eviction. Only the capture page can request
+// a fresh readiness check, and a repair can fetch only the fixed public shell.
+async function confirmShell() {
+  const cache = await caches.open(cacheName);
+  const keys = new Set((await cache.keys()).map(request => request.url));
+  if (![...shell].every(url => keys.has(url))) await install();
+}
+
+self.addEventListener("message", event => {
+  const port = event.ports[0];
+  if (!port || event.data !== "check-shell" ||
+      (event.source?.url !== index && event.source?.url !== scope)) return;
+  event.waitUntil(confirmShell().then(() => port.postMessage(true), () => port.postMessage(false)));
+});
 
 async function retireOlderShells() {
   for (const key of await caches.keys()) {

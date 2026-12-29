@@ -1,4 +1,4 @@
-/* global document, window, navigator, URL, Image */
+/* global document, window, navigator, URL, Image, MessageChannel */
 import { MAX_FILES, MAX_TOTAL_BYTES, inspectPhotos, packPhotos } from "./packet.mjs";
 
 const byId = id => document.getElementById(id);
@@ -229,7 +229,15 @@ if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("./sw.js", { scope: "./", updateViaCache: "none" })
     .then(async registration => {
       const ready = await navigator.serviceWorker.ready;
-      if (ready.scope === registration.scope && ready.active) byId("availability").textContent = "Offline ready";
+      if (ready.scope !== registration.scope || !ready.active) return;
+      const channel = new MessageChannel();
+      const timeout = window.setTimeout(() => channel.port1.close(), 10000);
+      channel.port1.onmessage = event => {
+        window.clearTimeout(timeout);
+        channel.port1.close();
+        if (event.data === true) byId("availability").textContent = "Offline ready";
+      };
+      ready.active.postMessage("check-shell", [channel.port2]);
     })
     .catch(() => { byId("availability").textContent = "Online only"; });
 }

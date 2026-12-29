@@ -14,7 +14,7 @@
 
 - If creating the listing is unconfirmed, check Inventory before trying again. A lost response can leave a saved listing.
 - After a confirmed create, use **Review saved photos**. Compare the gallery with the pack. Open the pack in the existing listing, select only missing shots and choose **Upload selected photos**. Check the gallery even if you stopped uploads. A photo already saving can still finish. Separate uploads can duplicate photos.
-- If the phone cannot decode HEIC it may show a placeholder. A file signature does not prove full image validity. Existing conversion, final validation and gallery limits still apply.
+- The desktop deselects JPEG, PNG and WebP files whose previews fail. If a browser cannot decode HEIC it may show a placeholder and still allow selection for conversion. A file signature does not prove full image validity. Existing conversion, final validation and gallery limits still apply.
 
 ## Privacy and limits
 

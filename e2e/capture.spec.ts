@@ -22,6 +22,13 @@ test("capture offline, choose a cover, transfer to a signed-in editor and add a 
     const capture = await phone.newPage();
     await capture.goto("/capture/index.html");
     await expect(capture.getByText("Offline ready", { exact: true })).toBeVisible();
+    // A browser may retain the worker while evicting just the cached files.
+    await capture.evaluate(async () => {
+      const key = (await caches.keys()).find(name => name.startsWith("listing-studio-capture:shell:"));
+      if (!key || !await caches.delete(key)) throw new Error("Missing shell");
+    });
+    await capture.reload();
+    await expect(capture.getByText("Offline ready", { exact: true })).toBeVisible();
     await phone.setOffline(true);
     await capture.reload();
     await expect(capture.getByText("Offline ready", { exact: true })).toBeVisible();

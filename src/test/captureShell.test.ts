@@ -22,8 +22,9 @@ function worker(registrationScope = scope) {
     addEventListener(type: string, listener: (event: object) => void) { listeners[type] = listener; },
   };
   const addAll = vi.fn<(requests: Request[]) => Promise<void>>().mockResolvedValue(undefined);
+  const entries = vi.fn().mockResolvedValue(shell.map(file => new Request(scope + file)));
   const caches = {
-    open: vi.fn().mockResolvedValue({ addAll }),
+    open: vi.fn().mockResolvedValue({ addAll, keys: entries }),
     match: vi.fn().mockResolvedValue(new Response("offline")),
     keys: vi.fn().mockResolvedValue([]), delete: vi.fn(),
   };
@@ -41,7 +42,13 @@ function worker(registrationScope = scope) {
     listeners.fetch({ request, respondWith });
     return respondWith.mock.calls[0]?.[0];
   }
-  return { lifecycle, request, addAll, caches, fetch };
+  async function check(url = scope + "index.html") {
+    const waitUntil = vi.fn(), postMessage = vi.fn();
+    listeners.message({ data: "check-shell", source: { url }, ports: [{ postMessage }], waitUntil });
+    await waitUntil.mock.calls[0]?.[0];
+    return postMessage.mock.calls[0]?.[0];
+  }
+  return { lifecycle, request, addAll, caches, fetch, entries, check };
 }
 
 it("keeps the home screen launch and icons within the exported directory", async () => {
@@ -149,4 +156,18 @@ describe("standalone capture export", () => {
     expect(runExport().status).toBe(1);
     expect(existsSync(output)).toBe(false);
   });
+});
+
+it("reserves readiness for a complete offline shell and rejects unrelated repair requests", async () => {
+  const { entries, addAll, check, caches } = worker();
+  expect(await check("https://example.test/listings")).toBeUndefined();
+  expect(caches.open).not.toHaveBeenCalled();
+  expect(await check()).toBe(true);
+  expect(addAll).not.toHaveBeenCalled();
+  entries.mockResolvedValue([new Request(scope + "index.html")]);
+  addAll.mockRejectedValueOnce(new Error("offline"));
+  expect(await check()).toBe(false);
+  expect(await check()).toBe(true);
+  expect(addAll).toHaveBeenCalledTimes(2);
+  expect(addAll.mock.calls[1][0].map(r => r.url)).toEqual(shell.map(name => scope + name));
 });

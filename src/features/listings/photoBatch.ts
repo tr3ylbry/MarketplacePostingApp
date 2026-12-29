@@ -62,7 +62,7 @@ export async function uploadPhotos(
       if (saving) {
         const earlier = completed ? `${completed} saved before this file. ` : "";
         const detail = error instanceof PhotoError ? `${error.message} ` : "";
-        throw new PhotoError(`${earlier}Could not confirm photo ${position}. ${detail}Reload to check before uploading again.`);
+        throw new PhotoError(`${earlier}Could not confirm photo ${position}. ${detail}Reopen the saved listing to check before uploading again.`);
       }
       if (signal.aborted) return `Upload stopped. ${count}`;
       const detail = error instanceof PhotoError ? error.message : "Check the file format and your connection.";

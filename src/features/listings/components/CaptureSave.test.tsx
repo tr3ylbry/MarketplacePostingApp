@@ -125,3 +125,24 @@ it("keeps the selection open when the pack exceeds available gallery slots", asy
   expect(screen.getByLabelText("Photo 2")).toBeChecked();
   expect(upload).not.toHaveBeenCalled();
 });
+
+it("excludes broken previews without rejecting HEIC awaiting conversion", async () => {
+  const heic = new File(["sample"], "phone.heic", { type: "image/heic" });
+  vi.mocked(unpackPhotos).mockResolvedValueOnce({ label: item.title, files: [...files, heic] });
+  const { container } = render(<ListingEditor initialListing={null} />);
+  fireEvent.change(screen.getByLabelText("Open photo pack"), {
+    target: { files: [new File(["pack"], "practice.lsphotos")] },
+  });
+  await screen.findByDisplayValue(item.title);
+  await waitFor(() => expect(container.querySelectorAll(".capture-selection img")).toHaveLength(3));
+  const images = container.querySelectorAll(".capture-selection img");
+  await act(async () => { for (const image of images) fireEvent.error(image); });
+  for (const index of [1, 2]) {
+    const box = screen.getByRole("checkbox", { name: new RegExp("Photo " + index) });
+    expect(box).toBeDisabled();
+    expect(box).not.toBeChecked();
+  }
+  expect(screen.getByRole("checkbox", { name: /Photo 3/ })).toBeChecked();
+  expect(screen.getByText("Save listing & upload 1")).toBeVisible();
+  expect(create).not.toHaveBeenCalled();
+});
