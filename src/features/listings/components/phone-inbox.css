@@ -1,0 +1,46 @@
+.phone-inbox {
+  flex: 1 1 100%;
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.phone-inbox h3 {
+  margin: 0 0 4px;
+  font-size: 1rem;
+}
+.phone-inbox ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.phone-inbox li {
+  border-top: 1px solid var(--line);
+  padding-block: 12px;
+}
+.phone-inbox li:last-child { padding-bottom: 0; }
+.phone-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.phone-row img {
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+  image-rendering: pixelated;
+}
+.phone-inbox button { min-height: 44px; }
+.phone-summary {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+@media (max-width: 640px) {
+  .phone-summary { flex-basis: 100%; }
+  .phone-inbox button { flex: 1 1 auto; }
+}
+@media print {
+  .phone-inbox { display: none; }
+}

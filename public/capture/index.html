@@ -17,13 +17,13 @@
   <header><div>
     <img src="./icon-192.png" width="40" height="40" alt="">
     <strong>Listing Studio</strong>
-    <span id="availability">Online only</span>
+    <span id="availability" role="status">Online only</span>
   </div></header>
   <main>
     <noscript>Turn on JavaScript to prepare photos on this device.</noscript>
     <section id="editor">
       <h1 tabindex="-1">Capture an item</h1>
-      <p>Take photos now. Finish the listing on your computer.</p>
+      <p id="intro">Take photos now. Finish the listing on your computer.</p>
       <fieldset id="controls" disabled>
         <legend class="sr">Choose and organize photos</legend>
         <div class="actions">
@@ -36,7 +36,7 @@
             Choose photos<input type="file" id="library" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" multiple>
           </label>
         </div>
-        <p class="note">Up to 10 photos · 10 MiB each · 50 MiB total<br><span id="capacity"></span>Save your pack before leaving. No autosave.</p>
+        <p class="note">Up to 10 photos · 10 MiB each · 50 MiB total<br><span id="capacity"></span><span id="reminder">Save your pack before leaving. No autosave.</span></p>
         <div class="guide" id="guide">
           <svg viewBox="0 0 84 82" aria-hidden="true">
             <path d="M5 20V7h14m46 0h14v13m0 40v14H65m-46 0H5V60"/>
@@ -53,18 +53,22 @@
         <input id="label" type="text" maxlength="80" autocomplete="off" placeholder="e.g. Blue delay pedal" aria-describedby="purpose">
         <p id="purpose" class="note">Used for the file name and your starting listing title.</p>
       </fieldset>
+      <button id="toMac" class="primary" hidden disabled>Send to Mac</button>
       <button id="pack" class="primary" disabled>Create photo pack</button>
     </section>
     <section id="send" hidden>
-      <h1 tabindex="-1">Photo pack ready</h1>
+      <h1 tabindex="-1" aria-describedby="delivery">Photo pack ready</h1>
       <p id="summary"></p>
+      <p id="delivery" hidden></p>
       <p id="filename"></p>
       <p class="privacy">This file contains your original photos, including any location data. Send it only to a trusted device.</p>
       <button hidden id="share" class="primary">Share photo pack</button>
       <a id="download" class="button primary">Save photo pack</a>
-      <h2>Finish on your computer</h2>
-      <p>Transfer the .lsphotos file using AirDrop or Files. In Listing Studio, choose <b>New listing</b>, then <b>Open photo pack</b>. Keep the file until your photos are saved there.</p>
-      <div class="actions">
+      <div id="transfer">
+        <h2>Finish on your computer</h2>
+        <p>Transfer the .lsphotos file using AirDrop or Files. In Listing Studio, choose <b>New listing</b>, then <b>Open photo pack</b>. Keep the file until your photos are saved there.</p>
+      </div>
+      <div class="actions" id="packActions">
         <button id="back">Edit photos</button>
         <button id="reset">Next item</button>
       </div>
@@ -72,7 +76,7 @@
     <p id="message" role="status"></p>
     <p id="error" role="alert"></p>
     <footer>
-      <p>Photos stay on this device until you share the file. Original files can include location data.</p>
+      <p id="privacy">Photos stay on this device until you share the file. Original files can include location data.</p>
       <details>
         <summary>How to install Capture</summary>
         <p>On iPhone, open in Safari, choose Share → Add to Home Screen and turn on Open as Web App if shown. On Android, open the browser menu and choose Install app or Add to Home screen.</p>

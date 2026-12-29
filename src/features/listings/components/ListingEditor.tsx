@@ -16,7 +16,7 @@ import { uploadPhotos } from "../photoBatch";
 import { PhotoError } from "../photoError";
 import { ImageGallery } from "./ImageGallery";
 
-export function ListingEditor({ initialListing, template }: { initialListing: Listing | null; template?: SimilarItem }) {
+export function ListingEditor({ initialListing, template, phoneEnabled }: { initialListing: Listing | null; template?: SimilarItem; phoneEnabled?: boolean }) {
   const router = useRouter();
   const [listing, setListing] = useState(initialListing);
   const [platforms, setPlatforms] = useState<PlatformSiteKey[]>(initialListing?.selectedPlatforms ?? template?.selectedPlatforms ?? []);
@@ -142,7 +142,7 @@ export function ListingEditor({ initialListing, template }: { initialListing: Li
       onToggle={platform => setPlatforms(current => current.includes(platform)
         ? current.filter(value => value !== platform) : [...current, platform])}
       onContinue={() => setChoosing(false)} />
-    <CaptureImport disabled={readingPack} onChanging={setReadingPack} onImport={batch => {
+    <CaptureImport phoneEnabled={phoneEnabled} disabled={readingPack} onChanging={setReadingPack} onImport={batch => {
       setPack(batch);
       setSelection(batch.files);
       setChoosing(false);

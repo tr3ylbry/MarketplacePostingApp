@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import {
   copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
@@ -13,6 +14,122 @@ const shell = [
   "index.html", "capture.css", "capture.mjs", "packet.mjs", "manifest.webmanifest",
   "icon-192.png", "icon-512.png", "apple-touch-icon.png",
 ];
+
+describe("phone pairing", () => {
+  const { JSDOM } = createRequire(import.meta.url)("jsdom");
+  const html = readFileSync("public/capture/index.html", "utf8");
+  const token = "a".repeat(43), key = "b".repeat(43);
+  const url = scope + "index.html#pair=" + token;
+  const get = (id: string) => document.getElementById(id)!;
+  let phone: Window & typeof globalThis;
+
+  async function openPhone(marked = true, address = url) {
+    vi.resetModules();
+    phone = new JSDOM(html, { url: address }).window;
+    if (marked) phone.document.documentElement.setAttribute("data-local-pair", "");
+    const register = vi.fn().mockRejectedValue(new Error("no offline shell"));
+    Object.defineProperty(phone.navigator, "serviceWorker", { value: { register } });
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json({ key }));
+    phone.fetch = fetch;
+    vi.stubGlobal("window", phone);
+    vi.stubGlobal("document", phone.document);
+    vi.stubGlobal("navigator", phone.navigator);
+    vi.stubGlobal("Image", phone.Image);
+    await import("../../public/capture/capture.mjs");
+    return { register, fetch };
+  }
+  afterEach(() => {
+    URL.revokeObjectURL(phone.document.querySelector<HTMLAnchorElement>("#download")!.href);
+    phone.close();
+    vi.unstubAllGlobals();
+  });
+
+  it("ignores a pairing fragment on the ordinary offline page", async () => {
+    const { fetch, register } = await openPhone(false);
+    expect(html).toContain("connect-src 'none'");
+    expect(fetch).not.toHaveBeenCalled();
+    expect(register).toHaveBeenCalledOnce();
+    expect(document.querySelector<HTMLElement>("#toMac")!.hidden).toBe(true);
+  });
+
+  it.each([url.replace("https:", "http:"), url + "x", scope + "index.html"])(
+    "clears unusable pairing URLs without fetching or caching (%#)", async address => {
+      const { fetch, register } = await openPhone(true, address);
+      expect(phone.location.hash).toBe("");
+      expect(fetch).not.toHaveBeenCalled();
+      expect(register).not.toHaveBeenCalled();
+      expect(document.getElementById("availability")!.textContent).toBe("Not paired");
+    },
+  );
+
+  async function prepareItem() {
+    const send = get("toMac") as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+    const file = new File([Uint8Array.of(0, 0, 0, 16), "ftypheic", new Uint8Array(4)], "photo.heic");
+    Object.defineProperty(get("library"), "files", { value: [file], configurable: true });
+    get("library").dispatchEvent(new phone.Event("change"));
+    const label = get("label") as HTMLInputElement;
+    label.value = "Blue pedal";
+    label.dispatchEvent(new phone.Event("input"));
+    await vi.waitFor(() => expect(send.disabled).toBe(false));
+    return label;
+  }
+
+  it("keeps the backup and selection until Next item, then reuses the pairing", async () => {
+    const { fetch } = await openPhone();
+    const label = await prepareItem();
+    fetch.mockResolvedValueOnce(Response.json({ received: true }, { status: 201 }));
+    get("toMac").click();
+    expect((get("controls") as HTMLFieldSetElement).disabled).toBe(true);
+    expect((get("pack") as HTMLButtonElement).disabled).toBe(true);
+    await vi.waitFor(() => expect(get("send").hidden).toBe(false));
+    expect(get("send").querySelector("h1")!.textContent).toBe("Received on Mac");
+    expect(get("download").getAttribute("download")).toMatch(/\.lsphotos$/);
+    expect(get("back").hidden).toBe(true);
+    phone.confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    get("reset").click();
+    expect(label.value).toBe("Blue pedal");
+    get("reset").click();
+    expect(label.value).toBe("");
+    expect(get("photos").childElementCount).toBe(0);
+    expect(get("toMac").hidden).toBe(false);
+    await prepareItem();
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    [201, "Couldn’t confirm"], [200, "Couldn’t confirm"], [409, "busy"], [413, "full"],
+    [401, "Pairing expired"], [410, "Pairing expired"],
+  ] as const)("keeps an unconfirmed send (%i) available without sending twice", async (status, warning) => {
+    const { fetch, register } = await openPhone();
+    const request = { method: "POST", mode: "same-origin", credentials: "omit", redirect: "error",
+      referrer: "", referrerPolicy: "same-origin", cache: "no-store" };
+    expect(phone.location.hash).toBe("");
+    expect(register).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledWith("/pair", expect.objectContaining({
+      ...request, headers: { Authorization: "Bearer " + token }, body: undefined,
+    }));
+    const label = await prepareItem();
+    expect(fetch).toHaveBeenCalledOnce();
+    fetch.mockResolvedValueOnce(Response.json({ received: status !== 201 }, { status }));
+    get("toMac").click();
+    get("toMac").click();
+    await vi.waitFor(() => expect(get("send").hidden).toBe(false));
+    expect(fetch).toHaveBeenCalledWith("/send", expect.objectContaining({
+      ...request, body: expect.any(File), headers: {
+        Authorization: "Bearer " + key, "X-Capture-Id": expect.stringMatching(/^[a-f0-9-]{36}$/),
+        "Content-Type": "application/octet-stream",
+      },
+    }));
+    expect(get("delivery").textContent).toContain(warning);
+    expect(get("download").getAttribute("download")).toMatch(/\.lsphotos$/);
+    get("back").click();
+    expect(label.value).toBe("Blue pedal");
+    expect(get("photos").childElementCount).toBe(1);
+    expect(get("toMac").hidden).toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+});
 
 // Run the actual worker without a server, persistent browser storage or a network.
 function worker(registrationScope = scope) {
