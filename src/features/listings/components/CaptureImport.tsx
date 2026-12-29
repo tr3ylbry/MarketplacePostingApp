@@ -1,45 +1,50 @@
 "use client";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { unpackPhotos } from "../../../../public/capture/packet.mjs";
+import type { PhotoPack } from "./CaptureSelection";
+import { PhoneInbox } from "./PhoneInbox";
 import "./capture-import.css";
 
 interface CaptureImportProps {
-  onImport: (batch: { label: string; files: File[] }) => void;
+  onImport: (batch: PhotoPack) => void;
   onChanging: (busy: boolean) => void;
   disabled: boolean;
   existing?: boolean;
+  phoneEnabled?: boolean;
 }
 
-export function CaptureImport({ onImport, onChanging, disabled, existing = false }: CaptureImportProps) {
+export function CaptureImport({ onImport, onChanging, disabled, existing = false, phoneEnabled }: CaptureImportProps) {
   const helpId = useId();
   const input = useRef<HTMLInputElement>(null);
-  const reading = useRef(false);
-  const [status, setStatus] = useState<"initial" | "ready" | "reading" | "failed">("initial");
+  const reading = useRef<AbortController | null>(null);
+  const [status, setStatus] = useState<"initial" | "ready" | "reading" | "phone" | "failed">("initial");
   // Wait for hydration before accepting files. Ignore unfinished reads after navigation.
   useEffect(() => {
     setStatus("ready");
-    return () => { reading.current = false; };
+    return () => { reading.current?.abort(); };
   }, []);
-  const blocked = disabled || status === "initial" || status === "reading";
+  const blocked = disabled || status === "initial" || status === "reading" || status === "phone";
   useLayoutEffect(() => {
     if (status === "failed" && document.activeElement === document.body) input.current?.focus();
   }, [status]);
 
-  async function openPack(file: File | undefined) {
-    if (!file || blocked || reading.current) return;
-    reading.current = true;
-    setStatus("reading");
+  // Lock both entry points synchronously, even before React disables the controls.
+  async function run(work: (signal: AbortSignal) => Promise<PhotoPack | void>, source: "reading" | "phone" = "phone") {
+    if (blocked || reading.current) return;
+    const controller = new AbortController();
+    reading.current = controller;
+    setStatus(source);
     onChanging(true);
     try {
-      const batch = await unpackPhotos(file);
-      if (!reading.current) return;
+      const batch = await work(controller.signal);
+      if (controller.signal.aborted) return;
       setStatus("ready");
-      onImport(batch);
+      if (batch) onImport(batch);
     } catch {
-      if (reading.current) setStatus("failed");
+      if (!controller.signal.aborted) setStatus("failed");
     } finally {
-      if (reading.current) {
-        reading.current = false;
+      if (!controller.signal.aborted) {
+        reading.current = null;
         onChanging(false);
       }
     }
@@ -49,9 +54,11 @@ export function CaptureImport({ onImport, onChanging, disabled, existing = false
     <div>
       {!existing && <h2>Start on your phone</h2>}
       <p id={helpId}>
-        {existing ? <>Open your <strong>.lsphotos</strong> file and select only the missing photos to upload. Your listing title stays the same.</> : <>
+        {existing ? <>Open your <strong>.lsphotos</strong> file and select only the missing photos to upload. Your listing title stays the same.</> : phoneEnabled ? <>
+          Connect over Wi-Fi to get a QR code, or open a <strong>.lsphotos</strong> file sent by AirDrop.
+        </> : <>
           Take photos in <a href="/capture/index.html" target="_blank" rel="noopener noreferrer">Capture<span className="sr-only"> (opens in a new tab)</span></a>,
-          then transfer the <strong>.lsphotos</strong> file here. Your label and photos stay in this tab until you save.
+          then transfer the <strong>.lsphotos</strong> file here by AirDrop or another file transfer. Your label and photos stay in this tab until you save.
         </>}
       </p>
       {status === "reading" && <p role="status">Opening photo pack…</p>}
@@ -63,8 +70,9 @@ export function CaptureImport({ onImport, onChanging, disabled, existing = false
         aria-describedby={helpId} disabled={blocked} onChange={event => {
           const file = event.currentTarget.files?.[0];
           event.currentTarget.value = "";
-          void openPack(file);
+          if (file) void run(() => unpackPhotos(file), "reading");
         }} />
     </label>
+    {phoneEnabled && !existing && <PhoneInbox disabled={blocked} run={run} />}
   </div>;
 }

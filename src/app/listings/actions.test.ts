@@ -55,3 +55,15 @@ it("compares against only the signed owner's latest copy and never rewrites a co
   }
   expect(update).toHaveBeenCalledTimes(3);
 });
+
+it("never creates a listing from a different phone import session", async () => {
+  const listing = listingFixture();
+  const marker = "b".repeat(64);
+  requireUser.mockResolvedValue({ id: "owner", photoContext: marker });
+  for (const wrong of ["", "a".repeat(64)]) {
+    expect(await createListingAction(listing, wrong)).toMatchObject({ ok: false, signInChanged: true });
+  }
+  expect(create).not.toHaveBeenCalled();
+  expect(await createListingAction(listing, marker)).toMatchObject({ ok: true });
+  expect(create).toHaveBeenCalledExactlyOnceWith("owner", listing);
+});

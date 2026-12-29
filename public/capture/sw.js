@@ -1,7 +1,7 @@
 /* global self, caches, fetch, Request, URL */
 
 // Increment on every shell change. Let existing tabs finish with their own worker.
-const version = 2;
+const version = 3;
 const scope = new URL("./", self.location.href).href;
 const prefix = `listing-studio-capture:shell:${scope}:v`;
 const cacheName = prefix + version;

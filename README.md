@@ -12,7 +12,7 @@ V1 includes an eBay preview. Automated eBay submission and photo transfer are de
 
 **Start with the [system architecture guide](docs/architecture.md)** for the system map, database model, security boundaries and integration lifecycle. This README covers development and operations; the [Reverb guide](docs/reverb-drafts.md) covers provider-specific behavior. Stage 7 documents the implemented foundation without adding runtime features.
 
-**[Take photos on your phone](docs/photo-first-capture.md)** · Group photos by item in Capture, transfer one file, then finish your listing on the computer.
+**[Take photos on your phone](docs/photo-first-capture.md)** · Group photos by item and use AirDrop or Files. With [private Wi-Fi transfer](docs/photo-first-capture.md#set-up-private-wi-fi) enabled, choose **New listing → Connect phone** on your Mac, scan once and send several items for review. The temporary inbox uses no third-party transfer service. Saving a listing with photos still uploads them to Vercel Private Blob. [Local photo storage on the Mac](docs/mac-photo-storage.md) is a proposal.
 
 ## One listing, several marketplaces
 
@@ -220,6 +220,10 @@ Open `http://127.0.0.1:3000`. `DATABASE_URL` is server-only; never prefix it wit
 4. Apply migrations, start the app and use **Sign in with GitHub**. The first sign-in creates a stable internal user but **does not claim old database listings**. There is no email/password signup or admin UI.
 
 All four auth variables and `DATABASE_URL` are server-only; no `NEXT_PUBLIC_` secrets. CI uses fake OAuth configuration and genuine local database sessions, not these credentials. Builds do not require a live database or auth secrets.
+
+### Optional phone transfer
+
+Wi-Fi transfer is **off by default**. Leave the editor and `BETTER_AUTH_URL` on loopback. To opt in, [configure the Mac’s private IPv4 address and trusted certificate](docs/photo-first-capture.md#set-up-private-wi-fi) using `LISTING_STUDIO_PHONE_IP` and `LISTING_STUDIO_PHONE_TLS` in `.env.local`. Only **Connect phone** starts the separate HTTPS receiver. The single-use QR expires after two minutes. Save copies of the packs before the temporary inbox expires 30 minutes after pairing.
 
 ### Existing pre-auth database listings
 

@@ -8,9 +8,79 @@ const photos = byId("photos");
 const download = byId("download");
 const share = byId("share");
 const undoArea = byId("undo");
+const localPair = document.documentElement.hasAttribute("data-local-pair");
+const toMac = byId("toMac");
 const entries = [];
 let pack;
 let busy = false;
+let pairKey;
+let delivery;
+let pairing = localPair;
+
+if (localPair) {
+  pair().catch(unpair).finally(() => {
+    pairing = false;
+    update();
+  });
+}
+
+// Only the dedicated HTTPS receiver marks its copy of the page for pairing.
+// Never follow redirects, include cookies, or turn an uncertain send into a retry.
+function postToMac(secret, file) {
+  const headers = { Authorization: "Bearer " + secret };
+  if (file) {
+    headers["Content-Type"] = "application/octet-stream";
+    headers["X-Capture-Id"] = window.crypto.randomUUID();
+  }
+  return window.fetch(file ? "/send" : "/pair", {
+    method: "POST", headers, body: file, credentials: "omit", mode: "same-origin",
+    // Some browsers suppress Origin with a blank referrer. Allow only the bare
+    // local origin, on requests back to the receiver. Never send the pairing URL.
+    cache: "no-store", referrer: "/", referrerPolicy: "same-origin", redirect: "error",
+    signal: window.AbortSignal.timeout(file ? 120000 : 15000),
+  });
+}
+
+function unpair() {
+  pairKey = undefined;
+  byId("availability").textContent = "Not paired";
+  byId("intro").textContent = "Scan a fresh QR code on your Mac, or make a photo pack for AirDrop or Files.";
+}
+
+async function pair() {
+  const fragment = window.location.hash;
+  window.history.replaceState(null, "", window.location.pathname);
+  byId("availability").textContent = "Pairing…";
+  byId("privacy").textContent = "Photos stay here until you send or share them. Keep a copy before leaving.";
+  byId("reminder").textContent = "No autosave. Original photos can include location data.";
+  if (window.location.protocol !== "https:" || !/^#pair=[A-Za-z0-9_-]{43}$/.test(fragment)) return unpair();
+  const response = await postToMac(fragment.slice(6));
+  if (response.status !== 200) return unpair();
+  const { key } = await response.json();
+  if (typeof key !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(key)) return unpair();
+  pairKey = key;
+  byId("availability").textContent = "Paired with Mac";
+}
+
+async function sendToMac(file) {
+  toMac.textContent = "Sending…";
+  message("Sending to Mac…");
+  try {
+    const response = await postToMac(pairKey, file);
+    if (response.status === 201 && (await response.json()).received === true) {
+      return { received: true, note: "Waiting for review in the temporary Phone inbox. No listing has been saved or posted. Keep a copy of your photos." };
+    }
+    if (response.status === 401 || response.status === 410) {
+      unpair();
+      return { note: "Pairing expired. Save this pack before scanning a new QR code." };
+    }
+    if (response.status === 413) return { note: "The pack is too large or the Mac’s inbox is full. Use AirDrop or Files." };
+    if (response.status === 409) return { note: "Your Mac is busy or already has this pack. Check there before transferring it manually." };
+  } catch {
+    // A lost response doesn't tell us whether the Mac received the photos.
+  }
+  return { note: "Couldn’t confirm delivery. Check your Mac before using AirDrop or Files." };
+}
 
 function message(text = "", error = false) {
   byId("message").textContent = error ? "" : text;
@@ -28,6 +98,13 @@ function update() {
     entries.length ? capacity + " MiB left. " : "";
   byId("guide").hidden = entries.length > 0;
   byId("pack").disabled = busy || !entries.length || !label.value.trim();
+  if (pairKey) byId("intro").textContent = delivery
+    ? "Check your Mac before transferring this item by AirDrop or Files."
+    : "Keep the Phone inbox open on your Mac. For AirDrop or Files, create a photo pack.";
+  toMac.hidden = (!pairing && !pairKey) || !!delivery;
+  toMac.disabled = !pairKey || toMac.hidden || byId("pack").disabled;
+  if (!busy) toMac.textContent = "Send to Mac";
+  byId("pack").classList.toggle("primary", toMac.hidden);
   byId("pack").textContent = entries.length
     ? "Create photo pack (" + entries.length + " of " + MAX_FILES + ")"
     : "Create photo pack";
@@ -157,8 +234,8 @@ function supportsSharing(file) {
   }
 }
 
-async function prepare() {
-  if (busy || !entries.length) return;
+async function prepare(send) {
+  if (busy || !entries.length || byId("editor").hidden || (send && (!pairKey || delivery))) return;
   busy = true;
   update();
   message();
@@ -166,15 +243,28 @@ async function prepare() {
     pack = await packPhotos(label.value, entries.map(item => item.file));
     download.href = URL.createObjectURL(pack);
     download.download = pack.name;
+    if (send) delivery = await sendToMac(pack);
+    message();
+    const received = delivery?.received === true;
+    const heading = byId("send").querySelector("h1");
+    heading.textContent = received ? "Received on Mac" : delivery ? "Check your Mac" : "Photo pack ready";
+    byId("delivery").textContent = delivery?.note ?? "";
+    byId("delivery").hidden = !delivery;
+    byId("delivery").classList.toggle("received", received);
+    byId("back").hidden = byId("transfer").hidden = received;
+    byId("reset").classList.toggle("primary", received);
+    if (received) byId("delivery").after(byId("packActions"));
+    else byId("transfer").after(byId("packActions"));
     const canShare = supportsSharing(pack);
     share.hidden = !canShare;
-    download.classList.toggle("primary", !canShare);
+    share.classList.toggle("primary", !received);
+    download.classList.toggle("primary", !canShare && !received);
     byId("summary").textContent = label.value.trim() + " · " + entries.length +
       (entries.length === 1 ? " photo" : " photos");
     byId("filename").textContent = pack.name;
     byId("editor").hidden = true;
     byId("send").hidden = false;
-    byId("send").querySelector("h1").focus();
+    heading.focus();
   } catch (error) {
     message(error.message, true);
   } finally {
@@ -202,7 +292,11 @@ async function sharePack() {
 }
 
 function nextItem() {
-  if (!window.confirm("Clear this item from Capture? Check the file on your device first.")) return;
+  const prompt = delivery?.received
+    ? "Clear this item from Capture? Check the temporary copy on your Mac first."
+    : "Clear this item from Capture? Check the file on your device first.";
+  if (!window.confirm(prompt)) return;
+  delivery = undefined;
   undoArea.replaceChildren();
   entries.length = 0;
   label.value = "";
@@ -212,7 +306,8 @@ function nextItem() {
 
 for (const input of [byId("camera"), byId("library")]) input.addEventListener("change", () => add(input));
 label.addEventListener("input", update);
-byId("pack").addEventListener("click", prepare);
+toMac.addEventListener("click", () => prepare(true));
+byId("pack").addEventListener("click", () => prepare(false));
 byId("back").addEventListener("click", showEditor);
 byId("reset").addEventListener("click", nextItem);
 share.addEventListener("click", sharePack);
@@ -225,7 +320,7 @@ window.addEventListener("beforeunload", event => {
 });
 update();
 
-if ("serviceWorker" in navigator) {
+if (!localPair && "serviceWorker" in navigator) {
   navigator.serviceWorker.register("./sw.js", { scope: "./", updateViaCache: "none" })
     .then(async registration => {
       const ready = await navigator.serviceWorker.ready;

@@ -1,7 +1,7 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import "./capture-import.css";
 
-export type PhotoPack = { label: string; files: File[] };
+export type PhotoPack = { label: string; files: File[]; photoContext?: string };
 
 function LocalPreview({ file, onUnreadable }: { file: File; onUnreadable: () => void }) {
   const [failed, setFailed] = useState(false);

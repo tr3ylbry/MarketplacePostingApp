@@ -53,7 +53,10 @@ li div:last-child { display: flex; flex-wrap: wrap; justify-content: end; }
 li button:last-child { color: #a41a3b; font-size: 1.45rem; }
 label[for] { display: block; font-weight: 640; }
 input[type=text] { width: 100%; padding: 12px; margin-top: 6px; }
-#pack, #share, #download { width: 100%; margin-top: 16px; }
+#toMac, #pack, #share, #download { width: 100%; margin-top: 16px; }
+[data-local-pair] footer details { display: none; }
+#delivery { font-weight: 600; color: #a41a3b; }
+#delivery.received { color: #006757; }
 #filename { font-weight: 600; color: var(--ink); }
 .privacy { font-size: .92rem; background: #e1f5f3; padding: 14px; margin-top: 18px; color: #135150; }
 #message:not(:empty), #error:not(:empty) { margin-top: 14px; font-weight: 600; }
