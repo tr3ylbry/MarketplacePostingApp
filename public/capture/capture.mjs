@@ -34,8 +34,9 @@ function postToMac(secret, file) {
   }
   return window.fetch(file ? "/send" : "/pair", {
     method: "POST", headers, body: file, credentials: "omit", mode: "same-origin",
-    // Send no Referer while preserving the exact Origin checked by the Mac.
-    cache: "no-store", referrer: "", referrerPolicy: "same-origin", redirect: "error",
+    // Some browsers suppress Origin with a blank referrer. Allow only the bare
+    // local origin, on requests back to the receiver. Never send the pairing URL.
+    cache: "no-store", referrer: "/", referrerPolicy: "same-origin", redirect: "error",
     signal: window.AbortSignal.timeout(file ? 120000 : 15000),
   });
 }

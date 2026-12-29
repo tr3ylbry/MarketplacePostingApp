@@ -103,7 +103,7 @@ describe("phone pairing", () => {
   ] as const)("keeps an unconfirmed send (%i) available without sending twice", async (status, warning) => {
     const { fetch, register } = await openPhone();
     const request = { method: "POST", mode: "same-origin", credentials: "omit", redirect: "error",
-      referrer: "", referrerPolicy: "same-origin", cache: "no-store" };
+      referrer: "/", referrerPolicy: "same-origin", cache: "no-store" };
     expect(phone.location.hash).toBe("");
     expect(register).not.toHaveBeenCalled();
     expect(fetch).toHaveBeenCalledWith("/pair", expect.objectContaining({

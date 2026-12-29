@@ -19,10 +19,12 @@ test("one local QR pairs once, receives two separate items and opens one for rev
   mkdirSync(directory, { mode: 0o700 });
   const helpers = (await auth.$context).test;
   const user = await helpers.saveUser(helpers.createUser());
+  const other = await helpers.saveUser(helpers.createUser());
   let phoneBrowser;
   try {
     const { pin } = captureCertificate(directory);
-    await context.addCookies(await helpers.getCookies({ userId: user.id }));
+    const original = await helpers.getCookies({ userId: user.id });
+    await context.addCookies(original);
     await page.goto("/listings/new");
     await page.getByRole("button", { name: "Connect phone" }).click();
     const code = page.getByAltText("Scan to connect your phone");
@@ -31,12 +33,18 @@ test("one local QR pairs once, receives two separate items and opens one for rev
     phoneBrowser = await chromium.launch({ args: ["--ignore-certificate-errors-spki-list=" + pin] });
     const mobile = await phoneBrowser.newContext({ viewport: {width: 375, height: 810}, hasTouch: true, isMobile: true });
     const calls: string[] = [];
-    await mobile.route("**/*", route => {
+    const localOnly: boolean[] = [];
+    await mobile.route("**/*", async route => {
       const request = route.request();
       const target = new URL(request.url());
       if (target.protocol === "blob:") return route.continue();
       if (target.origin !== url.origin || target.search) return route.abort();
-      if (request.method() === "POST") calls.push(target.pathname);
+      if (request.method() === "POST") {
+        calls.push(target.pathname);
+        const headers = await request.allHeaders();
+        localOnly.push(headers.origin === url.origin && (!headers.referer || headers.referer === url.origin + "/") &&
+          !headers.cookie);
+      }
       return route.continue();
     });
     const phone = await mobile.newPage();
@@ -61,6 +69,7 @@ test("one local QR pairs once, receives two separate items and opens one for rev
       }
     }
     expect(calls).toEqual(["/pair", "/pair", "/send", "/send"]);
+    expect(localOnly).toEqual([true, true, true, true]);
     expect(await mobile.cookies()).toEqual([]);
     const inbox = page.getByRole("region", { name: "Phone inbox" });
     await expect(inbox.locator("strong[dir]")).toHaveText(["Blue delay pedal", "Green chorus pedal"], { timeout: 12_000 });
@@ -81,10 +90,29 @@ test("one local QR pairs once, receives two separate items and opens one for rev
     ]);
     expect(readFileSync(await saved.path()).subarray(-photo.length)).toEqual(photo);
     expect(calls).toEqual(["/pair", "/pair", "/send", "/send", "/send"]);
+    const [backup] = await Promise.all([
+      page.waitForEvent("download"), inbox.getByRole("button", { name: "Save file Blue delay pedal" }).click(),
+    ]);
+    expect(backup.suggestedFilename()).toMatch(/\.lsphotos$/);
     await inbox.getByRole("button", { name: "Open Blue delay pedal" }).click();
     await expect(page.getByLabel(/^Title/)).toHaveValue("Blue delay pedal");
     await expect(page.getByRole("checkbox", { name: "Photo 1" })).toBeChecked();
     expect((await pool.query("SELECT id FROM listings WHERE owner_id=$1", [user.id])).rowCount).toBe(0);
+    // Another tab changes the signed-in account after importing. Neither
+    // account may get a listing or even a reservation from that stale tab.
+    await page.getByRole("checkbox", { name: "eBay" }).check();
+    await page.getByLabel(/^Description/).fill("Blue case, power supply and box.");
+    await page.getByLabel(/^Price/).fill("125");
+    const save = page.getByRole("button", { name: "Save listing & upload 1" });
+    await context.addCookies(await helpers.getCookies({ userId: other.id }));
+    await save.click();
+    await expect(page.getByRole("alert").filter({ hasText: "Your sign-in changed" })).toBeVisible();
+    expect((await pool.query("SELECT id FROM listings WHERE owner_id IN ($1, $2)", [user.id, other.id])).rowCount).toBe(0);
+    await context.addCookies(original);
+    await save.click();
+    await expect(page).toHaveURL(/\/listings\/[^/]+\/edit$/);
+    await expect(page.locator("[data-image-id]")).toHaveCount(1);
+    expect((await pool.query("SELECT id FROM listings WHERE owner_id=$1", [user.id])).rowCount).toBe(1);
     await page.goto("/listings/new");
     for (const name of ["Green chorus pedal", "Blue delay pedal"]) {
       page.once("dialog", dialog => dialog.accept());
@@ -94,6 +122,8 @@ test("one local QR pairs once, receives two separate items and opens one for rev
     await expect(page.getByRole("button", { name: "Connect phone" })).toBeVisible();
   } finally {
     await phoneBrowser?.close();
+    await pool.query("DELETE FROM listings WHERE owner_id IN ($1, $2)", [user.id, other.id]);
+    await helpers.deleteUser(other.id);
     await helpers.deleteUser(user.id);
     rmSync(directory, { recursive: true, force: true });
   }

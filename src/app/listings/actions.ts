@@ -6,9 +6,13 @@ import { listingService } from "../../application/server";
 import { ListingConflictError, ListingUnavailableError } from "../../application/listingRepository";
 import { requireUser } from "../../auth/session";
 
-async function perform<T>(operation: (ownerId: string) => Promise<T>, editedId?: string) {
+async function perform<T>(operation: (ownerId: string) => Promise<T>, editedId?: string, originalSession?: string) {
   // Outside the error handler: Next redirects must propagate, not become save errors.
-  const user = await requireUser();
+  const user = originalSession === undefined ? await requireUser() : await requireUser({ photoContext: true });
+  if (originalSession !== undefined && (!("photoContext" in user) || user.photoContext !== originalSession)) {
+    return { ok: false as const, signInChanged: true, error:
+      "Your sign-in changed. Nothing was saved. Return to the original session or start over from a backup." };
+  }
   try {
     const data = await operation(user.id);
     revalidatePath("/listings", "layout");
@@ -27,8 +31,8 @@ async function perform<T>(operation: (ownerId: string) => Promise<T>, editedId?:
   }
 }
 
-export async function createListingAction(input: unknown) {
-  return perform(ownerId => listingService().createListing(ownerId, input));
+export async function createListingAction(input: unknown, originalSession?: string) {
+  return perform(ownerId => listingService().createListing(ownerId, input), undefined, originalSession);
 }
 export async function updateListingAction(id: string, input: unknown, expectedUpdatedAt: string) {
   return perform(ownerId => listingService().updateListing(ownerId, id, input, expectedUpdatedAt), id);

@@ -21,7 +21,7 @@ interface Inbox {
 }
 
 type InboxCommand = { action: "start" | "status" | "stop" } | { action: "remove"; id: string };
-type Command = InboxCommand | { action: "open"; id: string };
+type Command = InboxCommand | { action: "open" | "save"; id: string };
 class Unavailable extends PhotoError {}
 const pollInterval = 4_000;
 
@@ -30,7 +30,7 @@ async function request<T>(command: Command, signal: AbortSignal, read: (response
   const abort = () => controller.abort();
   signal.throwIfAborted();
   signal.addEventListener("abort", abort, { once: true });
-  const deadline = setTimeout(abort, command.action === "open" ? 60_000 : 15_000);
+  const deadline = setTimeout(abort, command.action === "open" || command.action === "save" ? 60_000 : 15_000);
   try {
     const response = await fetch("/api/listings/capture", {
       method: "POST", credentials: "same-origin", redirect: "error", cache: "no-store",
@@ -179,9 +179,10 @@ export function PhoneInbox({ disabled, run }: PhoneInboxProps) {
       try {
         if (action === "open" || action === "save") {
           if (!inbox) return;
-          const bytes = await request({ action: "open", id: item.id }, signal, response => response.arrayBuffer());
+          const { bytes, context } = await request({ action, id: item.id }, signal, async response => ({
+            bytes: await response.arrayBuffer(), context: response.headers.get("X-Photo-Context"),
+          }));
           signal.throwIfAborted();
-          setInbox({ ...inbox, items: inbox.items.map(pack => pack.id === item.id ? { ...pack, opened: true } : pack) });
           const file = new File([bytes], `listing-${Date.now()}.lsphotos`, { type: "application/octet-stream" });
           const batch = await unpackPhotos(file);
           signal.throwIfAborted();
@@ -189,8 +190,10 @@ export function PhoneInbox({ disabled, run }: PhoneInboxProps) {
             throw new PhotoError("This pack doesn’t match the inbox. Refresh the inbox before trying again.");
           }
           if (action === "open") {
+            if (!context || !/^[0-9a-f]{64}$/.test(context)) throw new Error("Session check unavailable.");
+            setInbox({ ...inbox, items: inbox.items.map(pack => pack.id === item.id ? { ...pack, opened: true } : pack) });
             setNotice("");
-            return batch;
+            return { ...batch, photoContext: context };
           }
           const { initiateBundleDownload } = await import("../photoBundleDownload");
           initiateBundleDownload(file, file.name, signal, () => {});

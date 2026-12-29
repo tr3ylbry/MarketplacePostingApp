@@ -111,7 +111,11 @@ it("returns a QR only at start and serves private pack bytes to the original ses
   expect(response.headers.get("cross-origin-resource-policy")).toBe("same-origin");
   expect(response.headers.get("content-type")).toBe("application/octet-stream");
   expect(new Uint8Array(await response.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]));
-  expect(inbox.open).toHaveBeenCalledWith(id);
+  expect(inbox.open).toHaveBeenCalledWith(id, "open");
+  expect(response.headers.get("X-Photo-Context")).toMatch(/^[0-9a-f]{64}$/);
+  const backup = await POST(request({ action: "save", id }));
+  expect(inbox.open).toHaveBeenCalledWith(id, "save");
+  expect(backup.headers.has("X-Photo-Context")).toBe(false);
   await POST(request({ action: "remove", id }));
   await POST(request({ action: "stop" }));
   expect(inbox.remove).toHaveBeenCalledWith(id);

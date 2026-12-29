@@ -108,7 +108,10 @@ it("rejects malformed data, replays after removal and changes of authority", asy
   expect((await call("/send", key, pack, header)).status).toBe(201);
   const { items } = inbox.visit();
   expect(items).toEqual([{ id: expect.any(String), label: "Delay", count: 1, opened: false }]);
+  expect(Buffer.from(await new Response(inbox.open(items[0].id, "save")).arrayBuffer())).toEqual(pack);
+  expect(inbox.visit().items[0].opened).toBe(false);
   expect(Buffer.from(await new Response(inbox.open(items[0].id)).arrayBuffer())).toEqual(pack);
+  expect(inbox.visit().items[0].opened).toBe(true);
   inbox.remove(items[0].id);
   expect(inbox.open(items[0].id)).toBeNull();
   expect((await call("/send", key, pack, header)).status).toBe(409);

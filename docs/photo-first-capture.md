@@ -16,9 +16,11 @@
 
 ### If a transfer is uncertain
 
+**No Capture page on your phone?** Select original photos in Photos, tap **Share → AirDrop** and choose your Mac. Save a listing in the editor and use **Upload photos** to add the files. This route skips photo packs and needs no certificate or installed web app. Saving photos still uses cloud storage.
+
 Check the Mac's inbox before using AirDrop or Files to avoid a duplicate. Capture keeps **Save photo pack** available and never retries automatically. If pairing fails, use **Stop receiving** and reconnect for a fresh QR after saving and removing any remaining packs. Never bypass a certificate warning.
 
-The QR works once for one phone. The Mac holds up to **10 packs per session** and **150 MiB at a time** in memory. Receiving stops after two minutes without an inbox check, or when you choose **Stop receiving**. Only the original signed-in session can access remaining packs. They expire **30 minutes after pairing**, and restarting the app or choosing **Remove** can discard them sooner. Keep a separate copy.
+The QR works once for one phone. The Mac holds up to **10 packs per session** and **150 MiB at a time** in memory. Receiving stops after two minutes without an inbox check, or when you choose **Stop receiving**. Only the original signed-in session can access remaining packs. Saving an opened inbox item also checks that the sign-in has not changed. They expire **30 minutes after pairing**, and restarting the app or choosing **Remove** can discard them sooner. Keep a separate copy.
 
 ### If something interrupts a save
 

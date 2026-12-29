@@ -22,6 +22,9 @@ export function ListingEditor({ initialListing, template, phoneEnabled }: { init
   const [platforms, setPlatforms] = useState<PlatformSiteKey[]>(initialListing?.selectedPlatforms ?? template?.selectedPlatforms ?? []);
   const [choosing, setChoosing] = useState(!initialListing && !template);
   const [readingPack, setReadingPack] = useState(false);
+  // Keep the original session check even if photos are deselected or closed.
+  // The imported title and other edits can still belong to that account.
+  const originalSession = useRef<string | undefined>(undefined);
   const [pack, setPack] = useState<PhotoPack | null>(null);
   const [selection, setSelection] = useState<File[]>([]);
   const [uploadStatus, setUploadStatus] = useState("");
@@ -68,9 +71,11 @@ export function ListingEditor({ initialListing, template, phoneEnabled }: { init
       // Photos are saved through their own actions. Never submit stale names
       // or unrelated metadata in an ordinary listing edit.
       const payload = toDomainInput(input, listing);
-      const result = listing ? await updateListingAction(listing.id, payload, listing.updatedAt) : await createListingAction(payload);
+      const result = listing ? await updateListingAction(listing.id, payload, listing.updatedAt) :
+        originalSession.current ? await createListingAction(payload, originalSession.current) : await createListingAction(payload);
       if (!result.ok) {
-        if (!listing) setUncertainCreate(true);
+        if (result.signInChanged) setError(result.error);
+        else if (!listing) setUncertainCreate(true);
         else if (result.latest && result.latest.id === listing.id) setLatest(result.latest);
         else setError(result.error);
         return null;
@@ -143,6 +148,7 @@ export function ListingEditor({ initialListing, template, phoneEnabled }: { init
         ? current.filter(value => value !== platform) : [...current, platform])}
       onContinue={() => setChoosing(false)} />
     <CaptureImport phoneEnabled={phoneEnabled} disabled={readingPack} onChanging={setReadingPack} onImport={batch => {
+      originalSession.current = batch.photoContext;
       setPack(batch);
       setSelection(batch.files);
       setChoosing(false);

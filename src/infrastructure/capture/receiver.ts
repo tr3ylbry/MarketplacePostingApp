@@ -186,11 +186,11 @@ export async function listenForPhotos(settings: CaptureSettings, sessionLive: ()
             items: Array.from(items.values(), ({ id, label, count, opened }) => ({ id, label, count, opened })) };
         },
         remove,
-        open(id: string) {
+        open(id: string, action: "open" | "save" = "open") {
           checkTime();
           const item = items.get(id);
           if (!item) return null;
-          item.opened = true;
+          if (action === "open") item.opened = true;
           // Stream a bounded copy at a time, even on concurrent reads.
           let offset = 0;
           return new ReadableStream<Uint8Array>({

@@ -197,9 +197,10 @@ it("opens only the chosen pack and locks both entry points while the editor wait
   expect(request).toHaveBeenCalledTimes(2);
   expect(JSON.parse(String(request.mock.calls[1][1]?.body))).toEqual({ action: "open", id: item.id });
   expect(unpackPhotos).not.toHaveBeenCalled();
-  await act(async () => finish(new Response("pack")));
+  const photoContext = "b".repeat(64);
+  await act(async () => finish(new Response("pack", { headers: { "X-Photo-Context": photoContext } })));
   expect(unpackPhotos).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ size: 4, name: expect.stringMatching(/\.lsphotos$/) }));
-  expect(onImport).toHaveBeenCalledExactlyOnceWith(batch);
+  expect(onImport).toHaveBeenCalledExactlyOnceWith({ ...batch, photoContext });
   expect(onChanging.mock.calls).toEqual([[true], [false]]);
   expect(picker).toBeEnabled();
 });
@@ -238,7 +239,8 @@ it("downloads a validated .lsphotos copy without opening the editor or deleting 
   expect(click).toHaveBeenCalledTimes(1);
   expect(click.mock.instances[0]).toHaveProperty("download", expect.stringMatching(/\.lsphotos$/));
   expect(unpackPhotos).toHaveBeenCalledTimes(1);
-  expect(button("Open again Bass amp")).toBeEnabled();
+  expect(button("Open Bass amp")).toBeEnabled();
+  expect(JSON.parse(String(request.mock.calls[1][1]?.body))).toEqual({ action: "save", id: item.id });
   expect(request).toHaveBeenCalledTimes(2);
   expect(onImport).not.toHaveBeenCalled();
 });
@@ -266,4 +268,12 @@ it("aborts a pending read on navigation and ignores even a late response", async
   expect(unpackPhotos).not.toHaveBeenCalled();
   expect(onImport).not.toHaveBeenCalled();
   expect(onChanging.mock.calls).toEqual([[true]]);
+});
+
+it("refuses to open a pack without a valid session marker", async () => {
+  request.mockResolvedValueOnce(Response.json(received)).mockResolvedValueOnce(new Response("pack"));
+  view();
+  fireEvent.click(await screen.findByRole("button", { name: "Open Bass amp" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t open this pack");
+  expect(onImport).not.toHaveBeenCalled();
 });

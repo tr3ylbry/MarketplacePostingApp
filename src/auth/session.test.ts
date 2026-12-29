@@ -15,3 +15,16 @@ it("denies absent and migration-holder sessions; returns only identity from veri
   session.mockRejectedValue(new Error("private database credentials"));
   await expect(requireUser()).rejects.toThrow("Authentication is temporarily unavailable.");
 });
+
+it("only returns a non-credential marker on request, bound to that session and account", async () => {
+  const user = { id: "test-owner", name: "Seller" };
+  session.mockResolvedValue({ user, session: { id: "session-one", userId: user.id } });
+  const first = await requireUser({ photoContext: true });
+  expect(first).toMatchObject({ ...user, photoContext: expect.stringMatching(/^[a-f0-9]{64}$/) });
+  expect(await requireUser({ photoContext: true })).toEqual(first);
+  expect(await requireUser()).toEqual(user);
+  session.mockResolvedValue({ user, session: { id: "session-two", userId: user.id } });
+  expect(await requireUser({ photoContext: true })).not.toEqual(first);
+  session.mockResolvedValue({ user, session: { id: "session-one", userId: "different" } });
+  await expect(requireUser({ photoContext: true })).rejects.toThrow("redirect:/sign-in");
+});

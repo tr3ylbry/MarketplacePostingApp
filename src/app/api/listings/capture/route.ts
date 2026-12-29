@@ -1,6 +1,7 @@
 import { and, eq, gt, sql } from "drizzle-orm";
 import { z } from "zod";
 import { ownerIdSchema } from "../../../../application/owner";
+import { photoContext } from "../../../../auth/photoContext";
 import { getAuth } from "../../../../auth/server";
 import { getDatabase } from "../../../../infrastructure/db/client";
 import { sessions } from "../../../../infrastructure/db/authSchema";
@@ -17,7 +18,7 @@ const headers = {
 };
 const command = z.union([
   z.strictObject({ action: z.enum(["status", "start", "stop"]) }),
-  z.strictObject({ action: z.enum(["open", "remove"]), id: z.uuid() }),
+  z.strictObject({ action: z.enum(["open", "save", "remove"]), id: z.uuid() }),
 ]);
 type Owner = { userId: string; sessionId: string };
 type Inbox = Awaited<ReturnType<typeof listenForPhotos>>["inbox"];
@@ -96,10 +97,12 @@ export async function POST(request: Request) {
     }
     const inbox = state.current?.inbox;
     if (!inbox) return cmd.action === "status" ? Response.json(empty, { headers }) : refusal(410);
-    if (cmd.action === "open") {
-      const bytes = inbox.open(cmd.id);
+    if (cmd.action === "open" || cmd.action === "save") {
+      const bytes = inbox.open(cmd.id, cmd.action);
       if (!bytes) return refusal(404);
-      return new Response(bytes, { headers: { ...headers, "Content-Type": "application/octet-stream" } });
+      const result = new Response(bytes, { headers: { ...headers, "Content-Type": "application/octet-stream" } });
+      if (cmd.action === "open") result.headers.set("X-Photo-Context", photoContext(owner.userId, owner.sessionId));
+      return result;
     }
     if (cmd.action === "remove") inbox.remove(cmd.id);
     if (cmd.action === "stop") inbox.stop();
