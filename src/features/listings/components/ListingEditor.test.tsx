@@ -1,4 +1,5 @@
 import { imagesFromNames } from "../../../domain/listingImage";
+import { createListingAction } from "../../../app/listings/actions";
 import { removeImageAction } from "../../../app/listings/imageActions";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ListingEditor } from "./ListingEditor";
@@ -89,7 +90,9 @@ it("never adopts a concurrent title edit's version on a photo change", async () 
   vi.mocked(removeImageAction).mockResolvedValueOnce({ ok: true, data: newer });
   render(<ListingEditor initialListing={original} />);
   fireEvent.change(screen.getByLabelText(/Title/), { target: { value: "My unsaved edit" } });
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(true);
   fireEvent.click(await screen.findByRole("button", { name: "Remove old.png" }));
+  confirm.mockRestore();
   expect(await screen.findByText(/Photo removed from this local listing/)).toBeVisible();
   expect(await screen.findByRole("heading", { name: "Review newer changes" })).toBeVisible();
   expect(update).not.toHaveBeenCalled();
@@ -203,4 +206,155 @@ it("keeps a malformed hidden amount recoverable after deselecting Reverb", () =>
   expect(update).not.toHaveBeenCalled();
   fireEvent.click(reverb);
   expect(screen.getByLabelText(/What You Paid/)).toHaveValue("12,34");
+});
+
+it("uses a single set of product fields and preserves long Unicode titles and video links", async () => {
+  const listing = listingFixture({
+    selectedPlatforms: ["ebay", "offerup", "craigslist", "reverb", "facebook-marketplace"],
+    marketplaceDetails: {
+      craigslistCity: "Phoenix", craigslistZipCode: "85001", craigslistContactName: "Example",
+      craigslistPhoneNumber: "555 0101",
+    },
+  });
+  const title = "Made in Japan – Fender '62 Jazz Bass • 青 🎵 with case";
+  const videoUrl = "https://video.example.invalid/watch?v=synthetic-review";
+  update.mockResolvedValueOnce({ ok: true, data: { ...listing, title } });
+  render(<ListingEditor initialListing={listing} />);
+  expect(screen.getAllByLabelText(/^Brand/)).toHaveLength(1);
+  expect(screen.getAllByLabelText(/^Model/)).toHaveLength(1);
+  expect(screen.getAllByLabelText(/^Type/)).toHaveLength(1);
+  const titleField = screen.getByLabelText(/^Title/);
+  expect(titleField).not.toHaveAttribute("maxlength");
+  fireEvent.change(titleField, { target: { value: title } });
+  fireEvent.click(screen.getByText(/Year, finish/));
+  fireEvent.change(screen.getByLabelText("YouTube Link"), { target: { value: videoUrl } });
+  fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+  await screen.findByText("Saved!");
+  expect(update).toHaveBeenCalledWith(listing.id, expect.objectContaining({
+    title, attributes: expect.objectContaining({ videoUrl }),
+  }), listing.updatedAt);
+});
+
+it("preserves long pasted values and lets the seller jump to an invalid collapsed field", () => {
+  render(<ListingEditor initialListing={listingFixture()} />);
+  const summary = screen.getByText(/Year, finish/);
+  fireEvent.click(summary);
+  const finish = screen.getByLabelText("Finish");
+  const long = "Blue with pearlescent flakes and matching headstock";
+  expect(finish).not.toHaveAttribute("maxlength");
+  fireEvent.change(finish, { target: { value: long } });
+  fireEvent.click(summary);
+  expect(finish).not.toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+  fireEvent.click(screen.getByRole("button", { name: "Finish must be 35 characters or fewer." }));
+  expect(finish).toBeVisible();
+  expect(finish).toHaveFocus();
+  expect(finish).toHaveValue(long);
+  expect(finish).toHaveAttribute("aria-invalid", "true");
+  expect(finish).toHaveAccessibleDescription("Finish must be 35 characters or fewer.");
+  fireEvent.change(finish, { target: { value: "Pearlescent blue" } });
+  expect(finish).toHaveAttribute("aria-invalid", "false");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(update).not.toHaveBeenCalled();
+});
+
+it("keeps imported attributes and distinct category without resubmitting photo names or unrelated fields", async () => {
+  const long = "Guitar with several artist-designed pickups";
+  const listing = listingFixture({ attributes: { type: "Instrument", brand: long }, selectedPlatforms: ["ebay"] });
+  listing.images = imagesFromNames(listing.id, ["a".repeat(260)]);
+  update.mockResolvedValueOnce({ ok: true, data: listing });
+  render(<ListingEditor initialListing={listing} />);
+  fireEvent.change(screen.getByLabelText(/^Type/), { target: { value: " Instrument " } });
+  fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+  await screen.findByText("Saved!");
+  const payload = update.mock.calls[0][1];
+  expect(payload).toMatchObject({ category: "Guitars", attributes: { type: "Instrument", brand: long } });
+  expect(payload).not.toHaveProperty("imageNames");
+  expect(payload.attributes).not.toHaveProperty("imageNames");
+  expect(payload.attributes).not.toHaveProperty("description");
+  expect(payload.marketplaceDetails).not.toHaveProperty("title");
+});
+
+it.each(["lost response", "unconfirmed result"])("retains a draft and blocks a duplicate create after %s", async kind => {
+  const create = vi.mocked(createListingAction);
+  if (kind === "lost response") create.mockRejectedValueOnce(new Error("private failure detail"));
+  else create.mockResolvedValueOnce({ ok: false, error: "The listing could not be saved. Check the database connection and try again." });
+  render(<ListingEditor initialListing={null} />);
+  fireEvent.click(screen.getByRole("button", { name: "eBay" }));
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  const title = screen.getByLabelText(/^Title/);
+  fireEvent.change(title, { target: { value: "Guitar and case" } });
+  fireEvent.change(screen.getByLabelText(/^Description/), { target: { value: "Clean guitar with a matching case." } });
+  fireEvent.change(screen.getByLabelText(/^Price/), { target: { value: "100" } });
+  const save = screen.getByRole("button", { name: "Save Listing" });
+  fireEvent.click(save);
+  const error = await screen.findByRole("alert");
+  expect(error).toHaveFocus();
+  expect(error).toHaveTextContent("Saving again could create a duplicate");
+  expect(error).not.toHaveTextContent(/private failure detail|try again/);
+  expect(screen.getByRole("link", { name: "Check inventory in a new tab" })).toHaveAttribute("href", "/listings");
+  expect(title).toHaveValue("Guitar and case");
+  expect(save).toBeDisabled();
+  fireEvent.submit(save.closest("form")!);
+  fireEvent.click(screen.getByRole("button", { name: "I checked and the listing is missing" }));
+  expect(save).toBeEnabled();
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(replace).not.toHaveBeenCalled();
+});
+
+it("warns about unsaved work on hard navigation, then allows clean exit without prompting", async () => {
+  const listing = listingFixture();
+  update.mockResolvedValueOnce({ ok: true, data: listing });
+  const leave = () => window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  render(<ListingEditor initialListing={listing} />);
+  expect(leave()).toBe(true);
+  fireEvent.change(screen.getByLabelText(/^Title/), { target: { value: "Updated guitar" } });
+  expect(leave()).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+  await screen.findByText("Saved!");
+  expect(leave()).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Close editor" }));
+  expect(push).toHaveBeenCalledWith("/listings");
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("explains how to repair an invalid hidden text field without changing the seller’s destinations", () => {
+  render(<ListingEditor initialListing={listingFixture()} />);
+  fireEvent.click(screen.getByText(/Year, finish/));
+  const long = "Natural maple with a transparent glossy finish";
+  fireEvent.change(screen.getByLabelText("Finish"), { target: { value: long } });
+  const reverb = screen.getByRole("checkbox", { name: "Reverb" });
+  fireEvent.click(reverb);
+  fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+  fireEvent.click(screen.getByRole("button", { name: /Finish must be.*Select Reverb to correct it/ }));
+  expect(screen.getByRole("group", { name: "Marketplaces" })).toHaveFocus();
+  expect(reverb).not.toBeChecked();
+  expect(update).not.toHaveBeenCalled();
+  fireEvent.click(reverb);
+  fireEvent.click(screen.getByRole("button", { name: "Finish must be 35 characters or fewer." }));
+  expect(screen.getByLabelText("Finish")).toHaveValue(long);
+  expect(screen.getByLabelText("Finish")).toHaveFocus();
+});
+
+it("reflects the normalized saved value and returns to a clean state after an update", async () => {
+  const listing = listingFixture();
+  update.mockResolvedValueOnce({ ok: true, data: { ...listing, title: "Normalized title" } });
+  render(<ListingEditor initialListing={listing} />);
+  const title = screen.getByLabelText(/^Title/);
+  fireEvent.change(title, { target: { value: "   Normalized title   " } });
+  fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+  await screen.findByText("Saved!");
+  expect(title).toHaveValue("Normalized title");
+  expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
+});
+
+it("lets a Reverb-only seller correct the category without enabling another marketplace", async () => {
+  const listing = listingFixture({ selectedPlatforms: ["reverb"], category: "" });
+  update.mockResolvedValueOnce({ ok: true, data: listing });
+  render(<ListingEditor initialListing={listing} />);
+  fireEvent.change(screen.getByLabelText("Reverb category"), { target: { value: "Guitars" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+  await waitFor(() => expect(update).toHaveBeenCalledWith(listing.id, expect.objectContaining({
+    marketplaceDetails: expect.objectContaining({ reverbCategory: "Guitars" }), selectedPlatforms: ["reverb"],
+  }), listing.updatedAt));
 });

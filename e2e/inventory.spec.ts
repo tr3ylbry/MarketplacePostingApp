@@ -69,6 +69,8 @@ test("inventory title search, URL pagination/history, owner isolation and final-
   await page.keyboard.press("Tab");
   await expect(page.getByRole("combobox", { name: "Marketplace filter" })).toBeFocused();
   await page.keyboard.press("Tab");
+  await expect(page.getByRole("combobox", { name: "Sort by" })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Apply filters" })).toBeFocused();
   await page.keyboard.press("Tab"); await expect(page.getByRole("link", { name: "Clear filters" })).toBeFocused();
   await page.getByRole("link", { name: "Next inventory page" }).click();
@@ -121,7 +123,7 @@ test("inventory title search, URL pagination/history, owner isolation and final-
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     // Long titles wrap without compressing the short status into vertical text.
     expect(await dashboard.locator(".status-pill").evaluateAll(elements => elements.every(element => element.getBoundingClientRect().height < 40))).toBe(true);
-    if (width === 320) await page.screenshot({ path: testInfo.outputPath("inventory-mobile.png"), fullPage: true });
+    if (width === 320) await page.screenshot({ animations: "disabled", path: testInfo.outputPath("inventory-mobile.png"), fullPage: true });
   }
   await page.goto("/listings?q=Needle&page=9999");
   await expect(page).toHaveURL("http://127.0.0.1:3100/listings?q=Needle&page=2");
@@ -183,7 +185,7 @@ test("manual posting notes and destination filters stay local across sale and re
   await inventory.getByRole("button", { name: "Apply filters" }).click();
   await expect(page).toHaveURL(/listings\?destination=offerup$/);
   await expect(inventory.getByText("3 matching", { exact: true })).toBeVisible();
-  await inventory.screenshot({ path: testInfo.outputPath("demo-inventory.png") });
+  await inventory.screenshot({ animations: "disabled", path: testInfo.outputPath("demo-inventory.png") });
   await inventory.getByRole("link", { name: listings[0].title }).click();
   const notes = page.getByRole("region", { name: "Manual posts" });
   await notes.getByRole("button", { name: "Mark as posted · OfferUp" }).click();
@@ -192,18 +194,30 @@ test("manual posting notes and destination filters stay local across sale and re
   await expect(notes.getByRole("button", { name: "Clear note · OfferUp" })).toBeEnabled();
   await expect(notes.getByRole("button", { name: "Mark as posted · Facebook Marketplace" })).toBeEnabled();
   const progress = page.getByRole("region", { name: "Marketplace progress" });
-  await progress.screenshot({ path: testInfo.outputPath("demo-progress.png") });
+  await progress.screenshot({ animations: "disabled", path: testInfo.outputPath("demo-progress.png") });
   await page.setViewportSize({ width: 320, height: 800 });
   await notes.getByRole("link", { name: /Review copy/ }).click();
   await page.getByRole("button", { name: "Craigslist", exact: true }).click();
   await expect(page.getByText(/Zip code is required/)).toBeVisible();
+  await page.setViewportSize({ width: 1180, height: 900 });
+  await page.locator("#manual-preview").screenshot({ animations: "disabled", path: testInfo.outputPath("demo-craigslist.png") });
+  await page.setViewportSize({ width: 320, height: 800 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const status = page.getByRole("region", { name: "Local inventory status" });
   await status.getByLabel("Local status").selectOption("sold");
   await status.getByRole("button", { name: "Save local status" }).click();
   await expect(notes.getByText(/remove any open ads/)).toBeVisible();
   await expect(notes.getByRole("button", { name: /Mark as posted/ })).toHaveCount(0);
-  await notes.screenshot({ path: testInfo.outputPath("demo-sold.png") });
+  await notes.screenshot({ animations: "disabled", path: testInfo.outputPath("demo-sold.png") });
+  await page.goto("/listings");
+  await inventory.getByRole("link", { name: /Review ads/ }).click();
+  await expect(page).toHaveURL(/destination=closed-notes$/);
+  await expect(inventory.getByText("1 matching", { exact: true })).toBeVisible();
+  await inventory.getByLabel("Sort by").selectOption("price-low");
+  await inventory.getByRole("button", { name: "Apply filters" }).click();
+  await expect(page).toHaveURL(/destination=closed-notes&sort=price-low$/);
+  await page.reload();
+  await expect(inventory.getByLabel("Sort by")).toHaveValue("price-low");
   await page.goto("/listings");
   await inventory.getByRole("button", { name: "Search and filter", exact: true }).click();
   await inventory.getByLabel("Local status").selectOption("sold");
@@ -256,20 +270,20 @@ test("studio dashboard across desktop and phone sizes with on-demand private cov
   await page.getByRole("button", { name: "Show photos" }).click();
   await expect.poll(() => reads).toBe(3);
   await expect(page.locator(".cover img")).toHaveCount(3);
-  await page.screenshot({ path: testInfo.outputPath("inventory.png"), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: testInfo.outputPath("inventory.png"), fullPage: true });
   for (const width of [320, 768, 390]) {
     await page.setViewportSize({ width, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
   await expect(page.getByRole("searchbox")).toBeHidden();
-  await page.screenshot({ path: testInfo.outputPath("phone.png"), fullPage: true });
-  await page.screenshot({ path: testInfo.outputPath("mobile.png") });
+  await page.screenshot({ animations: "disabled", path: testInfo.outputPath("phone.png"), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: testInfo.outputPath("mobile.png") });
   await page.getByRole("button", { name: "Search and filter", exact: true }).press("Enter");
   await expect(page.getByRole("searchbox")).toBeVisible();
   await page.getByRole("link", { name: "New listing", exact: true }).click();
   await page.getByRole("button", { name: "eBay", exact: true }).click();
-  await page.screenshot({ path: testInfo.outputPath("picker.png"), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: testInfo.outputPath("picker.png"), fullPage: true });
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await expect(page.getByLabel("Title").first()).toBeFocused();
-  await page.screenshot({ path: testInfo.outputPath("editor.png") });
+  await page.screenshot({ animations: "disabled", path: testInfo.outputPath("editor.png") });
 });

@@ -63,8 +63,21 @@ test("create, reload, edit, preview warnings and delete a database-backed listin
   await page.getByRole("button", { name: "Move rear.png earlier" }).click();
   await expect(images.first()).toContainText("rear.png");
   await expect(page.getByLabel("Title", { exact: false }).first()).toHaveValue("Unsaved while reordering");
-  await page.reload();
+  const signOut = page.getByRole("button", { name: "Sign out", exact: true });
+  await expect(signOut).toBeDisabled();
+  const warning = page.waitForEvent("dialog");
+  const reload = page.reload();
+  const dialog = await warning;
+  expect(dialog.type()).toBe("beforeunload");
+  await dialog.accept();
+  await reload;
+  await expect(signOut).toBeEnabled();
+  await expect(page.getByLabel(/^Title/)).toHaveValue("E2E Guitar");
   await expect(images.first()).toContainText("rear.png");
+  page.once("dialog", dialog => dialog.dismiss());
+  await page.getByRole("button", { name: "Remove rear.png", exact: true }).click();
+  await expect(images).toHaveCount(2);
+  page.once("dialog", dialog => dialog.accept());
   await page.getByRole("button", { name: "Remove rear.png", exact: true }).click();
   await expect(images).toHaveCount(1);
   await page.reload();
@@ -83,6 +96,17 @@ test("create, reload, edit, preview warnings and delete a database-backed listin
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await expect(page.getByText("1 / 2")).toBeVisible();
   await expect(page.getByText("1. front.png").first()).toBeVisible();
+  // Exercise the browser UI without reading or writing a system clipboard.
+  const copied: string[] = [];
+  await page.exposeFunction("recordCopy", (value: string) => { copied.push(value); });
+  await page.evaluate(() => {
+    const target = window as Window & { recordCopy?: (value: string) => Promise<void> };
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: target.recordCopy } });
+  });
+  const copyTitle = page.getByRole("button", { name: "Copy Item Title", exact: true });
+  await copyTitle.click();
+  await expect(copyTitle).toHaveText("Copied");
+  expect(copied).toEqual(["Edited E2E Guitar"]);
   await page.getByRole("button", { name: "Next marketplace preview", exact: true }).click();
   await expect(page.getByText(/Category is required for Reverb/)).toBeVisible();
   await page.reload();
@@ -142,7 +166,8 @@ test("photo bundles cancel on navigation, recover from click failure and deliver
 
   await page.getByRole("button", { name: "Download Photo Bundle" }).click();
   await expect.poll(() => reads).toBe(2);
-  await page.getByRole("button", { name: "Exit To Home", exact: true }).click();
+  await page.getByLabel(/^Title/).fill("Unsaved during download");
+  await page.getByRole("button", { name: "Close editor", exact: true }).click();
   await page.getByRole("button", { name: "Exit Without Saving", exact: true }).click();
   await expect(page).toHaveURL(/\/listings$/);
   release!();
@@ -160,7 +185,7 @@ test("photo bundles cancel on navigation, recover from click failure and deliver
     };
   });
   await page.getByRole("button", { name: "Download Photo Bundle" }).click();
-  await expect(page.getByRole("region", { name: "Listing photos" }).getByRole("alert")).toHaveText("Synthetic download click failure");
+  await expect(page.getByRole("region", { name: "Listing photos" }).getByRole("alert")).toHaveText("Photo bundle failed. Try again.");
   expect(await stats()).toEqual({ created: 1, revoked: 1, active: 0 });
   await expect(page.locator("a[download]")).toHaveCount(0);
   await page.evaluate(() => (window as unknown as { zipProbe: { restoreClick: () => void } }).zipProbe.restoreClick());
@@ -180,13 +205,17 @@ test("photo bundles cancel on navigation, recover from click failure and deliver
 });
 
 test("sign out revokes access and an unauthenticated user reaches only sign-in", async ({ page, context }) => {
-  await page.goto("/listings");
+  const response = await page.goto("/listings");
+  expect(response?.headers()).toMatchObject({
+    "content-security-policy": expect.stringContaining("frame-ancestors 'none'"),
+    "x-frame-options": "DENY", "x-content-type-options": "nosniff", "referrer-policy": "same-origin",
+  });
   await expect(page.getByText(/Signed in as/)).toBeVisible();
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await expect(page).toHaveURL(/\/sign-in$/);
   const session = await context.request.get("/api/auth/get-session");
   expect(await session.json()).toBeNull();
-  for (const route of ["/listings", "/listings/new", "/listings/known-id", "/listings/known-id/edit"]) {
+  for (const route of ["/listings", "/listings/new", "/listings/known-id", "/listings/known-id/edit", "/listings/known-id/similar"]) {
     await page.goto(route);
     await expect(page).toHaveURL(/\/sign-in$/);
   }
@@ -204,7 +233,7 @@ test("another authenticated user cannot read or edit a known foreign listing ID"
     await repository.create(other.id, listing);
     await page.goto("/listings");
     await expect(page.getByText(listing.title)).toHaveCount(0);
-    for (const suffix of ["", "/edit", "/reverb"]) {
+    for (const suffix of ["", "/edit", "/similar", "/reverb"]) {
       await page.goto(`/listings/${listing.id}${suffix}`);
       await expect(page.getByRole("heading", { name: "Listing not found" })).toBeVisible();
       await expect(page.getByText(listing.title)).toHaveCount(0);
@@ -301,6 +330,7 @@ test("explicit Reverb actions create, check, delete and replace; passive navigat
   await expect(preview).toContainText("No item or offer is sent");
   await preview.getByRole("link", { name: "Back to listing" }).click();
   await page.getByRole("link", { name: "Edit listing", exact: true }).click();
+  await page.getByRole("button", { name: /marketplaces Change/ }).click();
   await page.getByRole("checkbox", { name: "Reverb", exact: true }).uncheck();
   await page.getByLabel("Title", { exact: false }).first().fill("Local change after Reverb draft");
   await page.getByRole("button", { name: "Save Changes", exact: true }).click();
@@ -334,7 +364,7 @@ test("explicit local import persists and repeated import skips existing records"
   expect(await page.evaluate(() => localStorage.getItem("marketplace-posting-assistant:listings:v2"))).toContain(listing.id);
 });
 
-test("two editors reconcile changes explicitly and stale deletion leaves the newer copy intact", async ({ page, context }) => {
+test("two editors reconcile changes explicitly and stale deletion leaves the newer copy intact", async ({ page, context }, testInfo) => {
   const listing = listingFixture();
   const { DrizzleListingRepository } = await import("../src/infrastructure/repositories/drizzleListingRepository");
   const { drizzle } = await import("drizzle-orm/node-postgres");
@@ -358,6 +388,7 @@ test("two editors reconcile changes explicitly and stale deletion leaves the new
   await expect(page.getByRole("alert").filter({ hasText: "review it before continuing" })).toBeVisible();
   await page.getByRole("button", { name: "Save Changes" }).click();
   await expect(page.getByRole("heading", { name: "Review newer changes" })).toBeFocused();
+  await page.locator(".listing-changes").screenshot({ path: testInfo.outputPath("conflict.png") });
   const warning = page.waitForEvent("dialog");
   const leaving = page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Inventory" }).click();
   const blocked = await warning;
@@ -391,8 +422,11 @@ test("typing cents and leaving a dirty editor preserve the intended listing", as
   const rate = page.getByLabel(/Shipping Rate/);
   const paid = page.getByLabel(/What You Paid/);
   const dialog = page.getByRole("dialog", { name: "Save Before Leaving?" });
+  await page.getByRole("button", { name: "Reverb Change" }).click();
+  await expect(page.getByRole("checkbox", { name: "Reverb" })).toBeChecked();
+  await page.getByRole("button", { name: "Reverb Done" }).click();
   await title.fill("Studio chorus pedal");
-  await page.getByRole("button", { name: "Edit & Delete" }).click();
+  await page.getByRole("button", { name: "Back to inventory" }).click();
   await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(title).toHaveValue("Studio chorus pedal");
@@ -403,10 +437,13 @@ test("typing cents and leaving a dirty editor preserve the intended listing", as
   await expect(price).toHaveValue("19.95");
   await rate.fill("-1.00");
   await paid.fill("$1,234.56");
-  await page.getByRole("button", { name: "Edit & Delete" }).click();
+  await page.getByRole("button", { name: "Back to inventory" }).click();
   await dialog.getByRole("button", { name: "Save And Exit" }).click();
   await expect(page.getByRole("alert", { name: "Complete These Fields" })).toBeFocused();
   await expect(rate).toHaveValue("-1.00");
+  await page.getByRole("alert").getByRole("button", { name: /shipping rate/i }).click();
+  await expect(rate).toBeFocused();
+  await expect(rate).toBeInViewport();
   await rate.fill("0");
   await page.getByRole("button", { name: "Save Listing" }).click();
   await expect(page).toHaveURL(/\/listings\/[^/]+\/edit$/);
@@ -418,7 +455,7 @@ test("typing cents and leaving a dirty editor preserve the intended listing", as
   await expect(rate).toHaveValue("0.00");
   await expect(paid).toHaveValue("1234.56");
   await price.fill("29.90");
-  const startNew = page.getByRole("button", { name: "Create A Listing", exact: true });
+  const startNew = page.getByRole("button", { name: "Start another listing", exact: true });
   await startNew.click();
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(startNew).toBeFocused();
@@ -472,4 +509,36 @@ test("studio links protect edits and respect the chosen exit on desktop and mobi
   await nav.getByRole("link", { name: "Inventory" }).click();
   await expect(page.getByRole("link", { name: "Studio bass" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Discard me" })).toHaveCount(0);
+});
+
+test("sell a similar item requires a fresh save and never copies identity, price or history", async ({ page }) => {
+  const { DrizzleListingRepository } = await import("../src/infrastructure/repositories/drizzleListingRepository");
+  const { drizzle } = await import("drizzle-orm/node-postgres");
+  const schema = await import("../src/infrastructure/db/schema");
+  const repository = new DrizzleListingRepository(drizzle(pool, { schema }));
+  const source = listingFixture({ selectedPlatforms: ["ebay", "offerup"], acquisitionCost: { amount: 85, currency: "USD" },
+    marketplaceDetails: { craigslistPhoneNumber: "555-0100" } });
+  ownedIds.add(source.id);
+  await repository.create(userId, source);
+  await repository.setManualPost(userId, source.id, "offerup", true, source.updatedAt);
+  const original = await repository.getById(userId, source.id);
+  await page.goto("/listings/" + source.id);
+  await page.getByRole("link", { name: "Sell a similar item" }).click();
+  await expect(page.getByText(/New unsaved draft/)).toBeVisible();
+  await expect(page.getByLabel(/^Title/)).toHaveValue(source.title);
+  await expect(page.getByLabel(/^Description/)).toHaveValue(source.description);
+  await expect(page.getByLabel(/^Price/)).toHaveValue("");
+  expect((await repository.listInventory(userId, { query: "", page: 1 })).matchingCount).toBe(1);
+  await page.getByLabel(/^Price/).fill("48.75");
+  await page.getByRole("button", { name: "Save Listing", exact: true }).click();
+  await expect(page).toHaveURL(/\/listings\/[^/]+\/edit$/);
+  const id = new URL(page.url()).pathname.split("/")[2];
+  ownedIds.add(id);
+  expect(id).not.toBe(source.id);
+  const created = await repository.getById(userId, id);
+  expect(created).toMatchObject({ status: "draft", images: [], marketplaceListings: [], askingPrice: { amount: 48.75 },
+    marketplaceDetails: { craigslistPhoneNumber: "" }, selectedPlatforms: source.selectedPlatforms });
+  expect(created?.shippingRate).toBeUndefined();
+  expect(created?.acquisitionCost).toBeUndefined();
+  expect(await repository.getById(userId, source.id)).toEqual(original);
 });

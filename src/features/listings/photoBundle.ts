@@ -1,3 +1,4 @@
+import { PhotoError } from "./photoError";
 import type { Listing } from "../../domain/listing";
 import { MAX_IMAGE_BYTES, MAX_IMAGE_COUNT } from "../../domain/listingImage";
 import { photoTargets } from "../../platforms/photoTargets";
@@ -28,7 +29,7 @@ export interface PhotoBundlePlan {
 
 function integer(value: number, maximum: number, minimum = 0) {
   if (!Number.isSafeInteger(value) || value < minimum || value > maximum) {
-    throw new Error("Photo bundle size or ZIP field is unsupported. Choose fewer or smaller photos.");
+    throw new PhotoError("Photo bundle size or ZIP field is unsupported. Choose fewer or smaller photos.");
   }
   return value;
 }
@@ -62,11 +63,11 @@ function unsafeName(value: string) {
 
 function photoName(name: string) {
   if (!name || name.length > 255 || unsafeName(name)) {
-    throw new Error("A photo name is unsupported. Rename the photo before creating a bundle.");
+    throw new PhotoError("A photo name is unsupported. Rename the photo before creating a bundle.");
   }
   const extension = name.match(/(\.[^.]+)$/)?.[1] ?? "";
   if (encoder.encode(extension).length > MAX_EXTENSION_BYTES || /[:*?"<>|]/.test(extension)) {
-    throw new Error("A photo extension is unsupported. Rename the photo before creating a bundle.");
+    throw new PhotoError("A photo extension is unsupported. Rename the photo before creating a bundle.");
   }
   return stem(name.replace(/\.[^.]+$/, "")) + extension;
 }
@@ -79,7 +80,7 @@ function collectEntries(
   const identities = new Set<string>();
   for (const photo of photos) {
     integer(photo.size, MAX_IMAGE_BYTES, 1);
-    if (!photo.id || identities.has(photo.id)) throw new Error("Photo identities changed. Reload the listing and try again.");
+    if (!photo.id || identities.has(photo.id)) throw new PhotoError("Photo identities changed. Reload the listing and try again.");
     identities.add(photo.id);
   }
   const title = stem(listing.title);
@@ -93,7 +94,7 @@ function collectEntries(
       needed.add(photo.id);
     }
   }
-  if (!entries.length) throw new Error("Choose a marketplace and add a saved photo before downloading a bundle.");
+  if (!entries.length) throw new PhotoError("Choose a marketplace and add a saved photo before downloading a bundle.");
   const downloadTitle = listing.title && listing.title.length <= MAX_STEM_LENGTH
     && encoder.encode(listing.title).length <= MAX_STEM_LENGTH && !unsafeName(listing.title) && !/[:*?"<>|]/.test(listing.title)
     ? listing.title : title;
@@ -114,7 +115,7 @@ export function planListingPhotoBundle(
   listing: Pick<Listing, "title" | "selectedPlatforms">, photos: readonly BundlePhoto[],
 ) {
   const plan = collectEntries(listing, photos);
-  if (!fits(plan)) throw new Error("Photo bundle exceeds 32 MiB of source photos or 64 MiB of ZIP data. Use fewer or smaller photos, or select fewer marketplaces. No bundle photos were downloaded.");
+  if (!fits(plan)) throw new PhotoError("Photo bundle exceeds 32 MiB of source photos or 64 MiB of ZIP data. Use fewer or smaller photos, or select fewer marketplaces. No bundle photos were downloaded.");
   return plan;
 }
 
@@ -136,7 +137,7 @@ export function planPhotoBundleParts(
       if (!fits(candidate)) break;
       part = candidate;
     }
-    if (!part) throw new Error("A single photo exceeds the download limits. Choose a smaller photo.");
+    if (!part) throw new PhotoError("A single photo exceeds the download limits. Choose a smaller photo.");
     parts.push(part);
     start += part.photos.length;
   }
@@ -175,7 +176,7 @@ export async function buildListingPhotoBundle(
   readPhoto: (photo: BundlePhoto, signal: AbortSignal) => Promise<ArrayBuffer>,
   { signal, onProgress }: { signal: AbortSignal; onProgress?: (phase: "Reading" | "Preparing" | "Building", completed: number, total: number) => void },
 ) {
-  if (!fits(plan)) throw new Error("Photo bundle exceeds download limits.");
+  if (!fits(plan)) throw new PhotoError("Photo bundle exceeds download limits.");
   const sources = new Map<string, { buffer: ArrayBuffer; crc: number }>();
   const parts: BlobPart[] = [];
   const centralParts: BlobPart[] = [];
@@ -185,7 +186,7 @@ export async function buildListingPhotoBundle(
       onProgress?.("Reading", index + 1, plan.photos.length);
       const buffer = await readPhoto(photo, signal);
       signal.throwIfAborted();
-      if (buffer.byteLength !== photo.size) throw new Error("A photo's size changed. Reload the listing and try again.");
+      if (buffer.byteLength !== photo.size) throw new PhotoError("A photo's size changed. Reload the listing and try again.");
       onProgress?.("Preparing", index + 1, plan.photos.length);
       sources.set(photo.id, { buffer, crc: await crc32(new Uint8Array(buffer), signal) });
     }
@@ -231,7 +232,7 @@ export async function buildListingPhotoBundle(
     // Repeated entries share source buffers. Blob still owns Z bytes of archive storage.
     const zip = new Blob([...parts, ...centralParts, endRecord], { type: "application/zip" });
     signal.throwIfAborted();
-    if (zip.size !== plan.layout.zipBytes) throw new Error("Photo bundle could not be built safely. Try again.");
+    if (zip.size !== plan.layout.zipBytes) throw new PhotoError("Photo bundle could not be built safely. Try again.");
     return zip;
   } finally {
     sources.clear(); parts.length = 0; centralParts.length = 0;

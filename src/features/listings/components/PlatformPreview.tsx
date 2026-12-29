@@ -1,8 +1,8 @@
 "use client";
-import { useEffect, useState } from "react";
-import type { Listing } from "../../../domain/listing";
+import { useEffect, useRef, useState } from "react";
+import type { Listing, PlatformSiteKey } from "../../../domain/listing";
 import { previewMappers as adapters } from "../../../platforms";
-import type { PlatformSiteKey } from "../../../domain/listing";
+import "./preview.css";
 
 interface PlatformPreviewProps {
   listing: Listing | null;
@@ -15,7 +15,6 @@ const platformSiteMeta: Record<
     fallbackClassName?: string;
     iconPath: string;
     label: string;
-    preferFallback?: boolean;
     shortLabel: string;
     url: string;
   }
@@ -57,24 +56,18 @@ const platformSiteMeta: Record<
   },
 };
 
-function SiteLink({
-  compact = false,
-  site,
-}: {
-  compact?: boolean;
-  site: PlatformSiteKey;
-}) {
+function SiteLink({ site }: { site: PlatformSiteKey }) {
   const meta = platformSiteMeta[site];
-  const [iconMissing, setIconMissing] = useState(Boolean(meta.preferFallback));
+  const [iconMissing, setIconMissing] = useState(false);
 
   return (
     <a
-      className={compact ? "site-link-chip" : "site-link-heading"}
+      className="site-link-heading"
       href={meta.url}
       rel="noreferrer"
       target="_blank"
     >
-      <span className="site-link-mark">
+      <span className="site-link-mark" aria-hidden="true">
         {!iconMissing ? (
           <img
             alt=""
@@ -89,7 +82,7 @@ function SiteLink({
           </span>
         ) : null}
       </span>
-      <span>{meta.label}</span>
+      <span>{meta.label}</span><span aria-hidden="true" className="site-link-arrow">↗</span>
     </a>
   );
 }
@@ -119,6 +112,7 @@ export function PlatformPreview({ listing, onBack }: PlatformPreviewProps) {
   const [selectedAdapterIndex, setSelectedAdapterIndex] = useState(0);
   const [copiedFieldKey, setCopiedFieldKey] = useState<string | null>(null);
   const [copyError, setCopyError] = useState("");
+  const copyVersion = useRef(0);
   const filteredAdapters = listing
     ? adapters.filter(adapter => adapter.sites.some(site => listing.selectedPlatforms.includes(site)))
     : adapters;
@@ -130,6 +124,8 @@ export function PlatformPreview({ listing, onBack }: PlatformPreviewProps) {
   useEffect(() => {
     setCopiedFieldKey(null);
     setCopyError("");
+    // A copy from the previous listing or tab may resolve out of order.
+    copyVersion.current++;
   }, [listing, selectedAdapterIndex]);
 
   useEffect(() => {
@@ -156,10 +152,22 @@ export function PlatformPreview({ listing, onBack }: PlatformPreviewProps) {
   const formatted = { ...draft, notes: [...validation.warnings, ...draft.notes] };
   const previewSites = adapter.sites.filter(site => activeListing.selectedPlatforms.includes(site));
 
+  const mainFields = ["title", "price", "description"];
+  const fields = [
+    ...formatted.fields.filter(field => mainFields.includes(field.key)),
+    ...formatted.fields.filter(field => !mainFields.includes(field.key)),
+  ];
+  const missing = fields.filter(field => !field.value).map(field => field.label);
+
   async function handleCopy(fieldKey: string, value: string) {
+    const version = ++copyVersion.current;
     setCopyError(""); setCopiedFieldKey(null);
-    try { await navigator.clipboard.writeText(value); setCopiedFieldKey(fieldKey); }
-    catch { setCopyError("Copy was unavailable. Select and copy the preview text manually."); }
+    try {
+      await navigator.clipboard.writeText(value);
+      if (version === copyVersion.current) setCopiedFieldKey(fieldKey);
+    } catch {
+      if (version === copyVersion.current) setCopyError("Copy was unavailable. Select and copy the preview text manually.");
+    }
   }
 
   function showPreviousPreview() {
@@ -188,11 +196,6 @@ export function PlatformPreview({ listing, onBack }: PlatformPreviewProps) {
             ))}
             <span className="preview-title-text"> Preview</span>
           </h2>
-          <div className="preview-site-links">
-            {previewSites.map((site) => (
-              <SiteLink compact key={`${site}-chip`} site={site} />
-            ))}
-          </div>
         </div>
         <div className="preview-header-actions">
           {onBack ? (
@@ -201,15 +204,15 @@ export function PlatformPreview({ listing, onBack }: PlatformPreviewProps) {
             </button>
           ) : null}
           <div className="preview-nav">
-            <button aria-label="Previous marketplace preview" className="secondary-button" onClick={showPreviousPreview} type="button">
+            {filteredAdapters.length > 1 && <button aria-label="Previous marketplace preview" className="secondary-button" onClick={showPreviousPreview} type="button">
               ←
-            </button>
+            </button>}
             <span className="summary-pill" role="status" aria-label="Marketplace preview position">
               {clampedAdapterIndex + 1} / {filteredAdapters.length}
             </span>
-            <button aria-label="Next marketplace preview" className="secondary-button" onClick={showNextPreview} type="button">
+            {filteredAdapters.length > 1 && <button aria-label="Next marketplace preview" className="secondary-button" onClick={showNextPreview} type="button">
               →
-            </button>
+            </button>}
           </div>
         </div>
       </div>
@@ -230,42 +233,29 @@ export function PlatformPreview({ listing, onBack }: PlatformPreviewProps) {
       {copiedFieldKey ? <p role="status">Preview text copied.</p> : null}
       {copyError ? <p role="alert">{copyError}</p> : null}
 
-      {formatted.fields.map((field) => (
-        <div className="preview-group" key={field.key}>
-          <div className="preview-group-header">
-            <span className="preview-label">{field.label}</span>
-          </div>
-
-          <div className="preview-value">
-            {field.value ? (
-              <button
-                aria-label={`Copy ${field.label}`}
+      <div className="preview-fields">
+        {fields.filter(field => field.value).map(field => {
+          const suggested = /category/i.test(field.key) && field.value.startsWith("Suggested: ");
+          const copied = copiedFieldKey === field.key;
+          return <div className="preview-group" key={field.key} data-wide={field.multiline}>
+            <div className="preview-group-header">
+              <span className="preview-label">{field.label}</span>
+              {!suggested && <button
+                aria-label={"Copy " + field.label}
                 className="preview-copy-button"
-                onClick={() => handleCopy(`${formatted.platform}-${field.key}`, field.value)}
-                title={copiedFieldKey === `${formatted.platform}-${field.key}` ? "Copied" : "Copy"}
+                onClick={() => handleCopy(field.key, field.value)}
                 type="button"
               >
-                {copiedFieldKey === `${formatted.platform}-${field.key}` ? (
-                  <span className="preview-copy-text">Copied</span>
-                ) : (
-                  <>
-                    <span className="preview-copy-icon" aria-hidden="true">
-                      <CopyIcon />
-                    </span>
-                    <span className="preview-copy-fallback">Copy</span>
-                  </>
-                )}
-              </button>
-            ) : null}
-
-            {field.multiline ? (
-              <pre>{field.value || " "}</pre>
-            ) : (
-              <p>{field.value || " "}</p>
-            )}
-          </div>
-        </div>
-      ))}
+                {copied ? "Copied" : <><CopyIcon /> Copy</>}
+              </button>}
+            </div>
+            <div className="preview-value">
+              {field.multiline ? <pre>{field.value}</pre> : <p>{field.value}</p>}
+            </div>
+          </div>;
+        })}
+      </div>
+      {missing.length > 0 && <p className="preview-missing">Not provided · {missing.join(", ")}</p>}
 
       {activeListing.images.length !== listing.images.length &&
         <p>Legacy filenames are excluded from photo counts and downloads. Upload the original files to include them.</p>}

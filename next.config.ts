@@ -9,6 +9,19 @@ if (testBuild) {
 }
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // Protect interactive workspace documents. Keep the callback and private
+  // image routes on their own stricter response policies.
+  async headers() {
+    return ["/listings/:path*", "/settings/:path*", "/sign-in"].map(source => ({
+      source,
+      headers: [
+        { key: "Content-Security-Policy", value: "frame-ancestors 'none'; object-src 'none'; base-uri 'self'" },
+        { key: "X-Frame-Options", value: "DENY" },
+        { key: "X-Content-Type-Options", value: "nosniff" },
+        { key: "Referrer-Policy", value: "same-origin" },
+      ],
+    }));
+  },
   agentRules: false,
   // Keep the original IP origin for strict OAuth callback validation. Next's
   // default NextURL normalization rewrites 127.0.0.1 to localhost.

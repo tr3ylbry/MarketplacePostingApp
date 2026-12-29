@@ -1,0 +1,211 @@
+.listing-editor .site-toggle { display: none; }
+.editor-header,
+.editor-heading,
+.editor-save,
+.editor-other {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.listing-editor .editor-header h2 {
+  margin: 0;
+  font-size: clamp(1.5rem, 3vw, 2rem);
+  letter-spacing: -.035em;
+}
+.editor-header p {
+  font-size: .92rem;
+  margin: 4px 0 0;
+}
+.listing-editor .marketplace-preferences {
+  margin: 22px 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.listing-editor .marketplace-preferences legend {
+  font-size: .9rem;
+  margin-bottom: 8px;
+  padding: 0;
+}
+.listing-editor label.checkbox-row {
+  padding: 8px 12px;
+  min-height: 44px;
+  font-size: .88rem;
+  font-weight: 600;
+}
+.listing-editor .checkbox-row input {
+  flex-shrink: 0;
+  margin: 0;
+}
+.listing-editor .marketplace-preferences p,
+.editor-heading span,
+.editor-guide,
+.editor-field > span,
+.editor-save > div {
+  color: var(--muted);
+  font-size: .84rem;
+}
+.listing-editor .listing-form,
+.editor-section,
+.editor-row {
+  display: grid;
+  gap: 16px;
+  align-items: start;
+}
+.listing-editor .listing-form {
+  grid-template-columns: minmax(0, 1fr);
+  border-block: 1px solid var(--line);
+  padding: 20px 0;
+}
+.editor-section {
+  min-width: 0;
+}
+.editor-section + .editor-section {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.editor-section h3,
+.editor-failure h3 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+.editor-row {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+}
+.editor-field {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+}
+.listing-editor .editor-field > label {
+  display: block;
+  font-size: .91rem;
+}
+.listing-editor .editor-field :is(input, textarea) {
+  min-height: 44px;
+  scroll-margin-block: 72px;
+}
+.listing-editor .editor-field textarea {
+  resize: vertical;
+  min-height: 7.5rem;
+}
+.editor-section summary {
+  cursor: pointer;
+  padding-block: 10px;
+  min-height: 44px;
+  font-size: .9rem;
+  font-weight: 600;
+  color: var(--brand);
+}
+.editor-section details[open] > :not(summary) {
+  margin-top: 12px;
+}
+.editor-failure {
+  color: #901438;
+  margin: 14px 0;
+  border-radius: 10px;
+  border: 1px solid #efb8c6;
+  padding: 14px;
+  background: #fff6f8;
+}
+.editor-failure ul {
+  margin: 8px 0 0;
+  padding-left: 1.25rem;
+}
+.editor-failure li button {
+  color: inherit;
+  font-size: .94rem;
+  text-align: left;
+  background: transparent;
+  border: none;
+  padding: 6px 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.editor-field .editor-error,
+.listing-editor .marketplace-preferences[aria-invalid="true"] p {
+  color: #9d1636;
+}
+.listing-editor .editor-field [aria-invalid="true"] {
+  border-color: #b81942;
+}
+.editor-save {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+}
+.editor-save > div {
+  margin-right: auto;
+}
+.editor-save strong {
+  color: #006558;
+}
+.editor-save > div > span {
+  display: block;
+}
+.editor-other {
+  padding-top: 16px;
+}
+.listing-editor .editor-other button,
+.listing-editor .editor-header button {
+  background: transparent;
+  border: 0;
+  min-height: 44px;
+  padding: 8px;
+}
+.listing-editor :is(.editor-header, .editor-other) button:hover:not(:disabled) {
+  background: #eff4fc;
+  color: var(--ink);
+}
+@media (min-width: 1240px) {
+  .listing-editor .listing-form:has(.editor-section + .editor-section) {
+    grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr);
+    column-gap: 32px;
+    align-content: start;
+  }
+  .editor-section:first-child:has(+ .editor-section) {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+  .editor-section + .editor-section {
+    grid-column: 2;
+  }
+  .editor-section:nth-child(2) {
+    padding-top: 0;
+    border: 0;
+  }
+}
+@media (max-width: 640px) {
+  .listing-editor .site-toggle {
+    display: flex;
+    justify-content: space-between;
+    width: 100%;
+    margin-top: 12px;
+  }
+  .site-toggle[aria-expanded="false"] + .marketplace-preferences { display: none; }
+  .listing-editor .listing-form { margin-top: 16px; }
+
+  .listing-editor .image-chip-row {
+    gap: 6px;
+  }
+  .listing-editor label.checkbox-row {
+    padding: 7px 9px;
+    font-size: .84rem;
+  }
+  .editor-header {
+    gap: 2px;
+  }
+  .editor-row {
+    gap: 12px;
+  }
+  .editor-save > div {
+    flex-basis: 100%;
+  }
+  .editor-save button {
+    flex-grow: 1;
+  }
+}

@@ -44,12 +44,16 @@ export class DrizzleListingRepository implements ListingRepository {
 
   async listInventory(ownerId: OwnerId, input: InventoryQuery): Promise<InventoryPage> {
     ownerIdSchema.parse(ownerId);
-    const { query, page: requestedPage, status, destination } = inventoryQuerySchema.parse(input);
+    const { query, page: requestedPage, status, destination, sort } = inventoryQuerySchema.parse(input);
     // Explicit ! escaping makes %, _ and ! literal; backslash is ordinary text.
     const pattern = `%${query.replace(/[!%_]/g, "!$&")}%`;
     // Notes can outlive destination selection. Only this explicit filter
     // probes child rows. EXISTS counts a listing once even with several ads.
-    const siteFilter = destination === "manual-notes"
+    const order = sort === "updated" ? desc(listings.updatedAt)
+      : sort === "price-low" ? asc(listings.askingPriceAmount)
+      : sort === "price-high" ? desc(listings.askingPriceAmount)
+      : sort === "oldest" ? asc(listings.createdAt) : desc(listings.createdAt);
+    const siteFilter = destination === "manual-notes" || destination === "closed-notes"
       ? exists(this.db.select({ one: sql`1` }).from(marketplaceListings).where(and(
           eq(marketplaceListings.listingId, listings.id),
           inArray(marketplaceListings.marketplace, manualSiteSchema.options),
@@ -62,7 +66,8 @@ export class DrizzleListingRepository implements ListingRepository {
         )))
       : destination ? sql`${destination} = any(${listings.selectedPlatforms})` : undefined;
     const predicate = and(eq(listings.ownerId, ownerId), query ? sql`${listings.title} ilike ${pattern} escape '!'` : undefined,
-      status ? eq(listings.status, status) : undefined, siteFilter);
+      status ? eq(listings.status, status) : undefined, siteFilter,
+      destination === "closed-notes" ? inArray(listings.status, ["sold", "archived"]) : undefined);
     return this.db.transaction(async tx => {
       const [{ total, ...overview }] = await tx.select({
         total: count(),
@@ -87,7 +92,7 @@ export class DrizzleListingRepository implements ListingRepository {
         categoryLabel: sql<string>`coalesce(nullif(${listings.marketplaceDetails}->>'ebayCategory', ''),
           nullif(${listings.marketplaceDetails}->>'offerupCategory', ''), nullif(${listings.marketplaceDetails}->>'facebookCategory', ''),
           nullif(${listings.marketplaceDetails}->>'craigslistCategory', ''), nullif(${listings.marketplaceDetails}->>'reverbCategory', ''), 'No Category')`,
-      }).from(listings).where(predicate).orderBy(desc(listings.createdAt), asc(listings.id))
+      }).from(listings).where(predicate).orderBy(order, asc(listings.id))
         .limit(INVENTORY_PAGE_SIZE).offset((page - 1) * INVENTORY_PAGE_SIZE);
       return { items: rows.map(row => ({ id: row.id, title: row.title, coverId: row.coverId,
         askingPrice: moneySchema.parse({ amount: Number(row.askingPriceAmount), currency: row.currency }),

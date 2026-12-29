@@ -51,11 +51,12 @@ export function createImageService(repository: ImageRepository, storage: ImageSt
       validate(owner, listingId, imageId);
       await cleanupObjects(storage, await repository.remove(owner, listingId, imageId));
     },
-    async reorder(owner: string, listingId: string, input: unknown) {
+    async reorder(owner: string, listingId: string, input: unknown, previous: unknown) {
       validate(owner, listingId);
-      const ids = z.array(id).max(MAX_IMAGE_COUNT).parse(input);
+      const order = z.array(id).max(MAX_IMAGE_COUNT);
+      const ids = order.parse(input);
       if (new Set(ids).size !== ids.length) throw new ImageOperationError("Provide each image exactly once.");
-      await repository.reorder(owner, listingId, ids);
+      await repository.reorder(owner, listingId, ids, order.parse(previous));
     },
   };
 }

@@ -50,11 +50,12 @@ export function MarketplacePicker({
     <section className="panel">
       <div className="panel-header">
         <div>
-          <p className="panel-kicker">Create Listing</p>
-          <h2>Where are we posting this item today?</h2>
+          <p className="panel-kicker">New listing</p>
+          <h2>Where do you plan to sell?</h2>
         </div>
       </div>
 
+      <p>Choose one or more sites for tailored previews. You can change them later. Nothing is posted here.</p>
       <div className="marketplace-grid">
         {marketplaceTiles.map((tile) => {
           const isSelected = selectedPlatforms.includes(tile.key);
@@ -77,6 +78,7 @@ export function MarketplacePicker({
       </div>
 
       <div className="picker-actions">
+        <span role="status">{selectedPlatforms.length ? selectedPlatforms.length + " selected" : "Select a site to continue"}</span>
         <button
           className="primary-button"
           disabled={selectedPlatforms.length === 0}

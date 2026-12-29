@@ -15,13 +15,17 @@ const links = [
 export function StudioNav() {
   const canLeave = useStudioNavigation();
   const path = usePathname();
-  return <nav className="studio-nav" aria-label="Main navigation">
+  const brand = (
     <div className="wordmark">
       <svg width="34" height="34" viewBox="0 0 32 32" fill="none" aria-hidden="true">
         <path d="M2 20L16 28L30 20M2 14L16 22L30 14" stroke="currentColor" strokeWidth="3"/>
         <path d="M2 8L16 0L30 8L16 16Z" fill="currentColor"/>
       </svg>Listing Studio
     </div>
+  );
+  if (path === "/sign-in") return <header className="signin-brand">{brand}</header>;
+  return <nav className="studio-nav" aria-label="Main navigation">
+    {brand}
     {links.map(([target, label, icon], index) => <div key={target}>
       {index === 0 && <span>Workspace</span>}
       {index === 2 && <span>Connections</span>}

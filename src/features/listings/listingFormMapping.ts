@@ -1,4 +1,7 @@
-import { createListing, updateListing, listingSchema, type Listing, type CreateListingInput as DomainInput } from "../../domain/listing";
+import {
+  attributesSchema, createListing, listingSchema, marketplaceDetailsSchema, updateListing,
+  type Listing, type CreateListingInput as DomainInput,
+} from "../../domain/listing";
 import { createMoney, formatMoney, parseListingAmount, type Money } from "../../domain/money";
 import { imageName, imageNames, imagesFromNames } from "../../domain/listingImage";
 import type { CreateListingInput } from "./listingFormInput";
@@ -7,12 +10,12 @@ export function toDomainInput(input: CreateListingInput, previous?: Listing | nu
   return {
     title: input.title, description: input.description, condition: input.condition,
     // A selection-only edit must preserve a distinct saved category.
-    category: previous && previous.attributes.type === input.type ? previous.category : input.type,
+    category: previous && previous.attributes.type === input.type.trim() ? previous.category : input.type,
     askingPrice: createMoney(parseListingAmount(input.price)),
     acquisitionCost: input.purchasePrice.trim() ? createMoney(parseListingAmount(input.purchasePrice)) : undefined,
     shippingRate: input.shippingRate.trim() ? createMoney(parseListingAmount(input.shippingRate)) : undefined,
-    attributes: { ...input, videoUrl: input.youtubeLink },
-    selectedPlatforms: input.selectedPlatforms, marketplaceDetails: input,
+    attributes: attributesSchema.parse({ ...input, videoUrl: input.youtubeLink }),
+    selectedPlatforms: input.selectedPlatforms, marketplaceDetails: marketplaceDetailsSchema.parse(input),
   };
 }
 // A legacy amount that needs correction must not be rounded by opening the editor.
@@ -20,6 +23,17 @@ function editableAmount(value?: Money) {
   if (value && !Number.isFinite(parseListingAmount(value.amount))) return String(value.amount);
   return formatMoney(value);
 }
+// Project the reusable fields on the server. Never spread a saved record or
+// carry photo, marketplace, contact, pricing or operation identity into a draft.
+export function similarItem(listing: Listing) {
+  const { brand, model, type } = listing.attributes;
+  return {
+    title: listing.title, description: listing.description,
+    brand, model, type, selectedPlatforms: [...listing.selectedPlatforms],
+  };
+}
+export type SimilarItem = ReturnType<typeof similarItem>;
+
 export function toFormInput(listing: Listing): CreateListingInput {
   const { videoUrl, ...attributes } = listing.attributes;
   return {

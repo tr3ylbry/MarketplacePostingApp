@@ -19,7 +19,7 @@ export function LocalStatus({ id, status, version }: { id: string; status: Listi
       }
     });
   }
-  return <section aria-label="Local inventory status">
+  return <section className="detail-status" aria-label="Local inventory status">
     <p role="status">{pending ? "Saving status…" : `Saved local status: ${status}`}</p>
     <div className="inventory-search">
       <label>Local status

@@ -22,7 +22,6 @@ export const reverbMapper: MarketplaceMapper = {
   createDraft(listing: Listing) {
     const suggestedCategories = getSuggestedCategories(listing);
 
-
     return {
       platform: "Reverb",
       fields: [
@@ -68,11 +67,6 @@ export const reverbMapper: MarketplaceMapper = {
           value: listing.askingPrice.amount > 0 ? listing.askingPrice.amount.toFixed(2) : "",
         },
         {
-          key: "purchasePrice",
-          label: "What You Paid for the Item",
-          value: formatMoney(listing.acquisitionCost),
-        },
-        {
           key: "shippingRate",
           label: "Shipping Rate",
           value: formatMoney(listing.shippingRate),
@@ -86,7 +80,7 @@ export const reverbMapper: MarketplaceMapper = {
           imageNames: imageNames(listing.images).slice(0, REVERB_TARGET.limit),
         },
       ],
-      notes: [ "Category values are scaffolded suggestions from the listing copy."],
+      notes: ["Confirm the category and subcategories on Reverb before posting."],
     };
   },
 };

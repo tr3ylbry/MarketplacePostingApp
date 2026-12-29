@@ -1,3 +1,4 @@
+import { listingFixture } from "../test/fixtures";
 import { createListingFromForm as createListing } from "../features/listings/listingFormMapping";
 import { offerupFacebookMapper } from "./offerupFacebook";
 
@@ -65,7 +66,16 @@ describe("offerupFacebookMapper", () => {
       },
     ]);
     expect(formatted.notes).toContain(
-      "Category values are scaffolded suggestions from the listing copy.",
+      "Check the category on each selected site before posting.",
     );
   });
+});
+
+it("only names selected destinations in condition guidance and OfferUp photo reminders", () => {
+  for (const key of ["offerup", "facebook-marketplace"] as const) {
+    const listing = listingFixture({ condition: "", selectedPlatforms: [key] });
+    const draft = offerupFacebookMapper.createDraft(listing);
+    expect(offerupFacebookMapper.validate(listing).errors).toEqual(["Condition is required for " + draft.platform + "."]);
+    expect(draft.notes.some(note => /photo/.test(note))).toBe(key === "offerup");
+  }
 });

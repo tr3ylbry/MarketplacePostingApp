@@ -16,16 +16,16 @@ export default async function ListingsPage({ searchParams }: { searchParams: Pro
   let retryHref: string | undefined;
   if (!error) {
     // Redirect outside the database error handler so Next's control flow propagates.
-    if (!isCanonicalInventoryLocation(params, request.query, request.page, request.status, request.destination)) redirect(inventoryHref(request.query, request.page, request.status, request.destination));
-    try { inventory = await listingService().listInventory(user.id, { query: request.query, page: request.page, status: request.status, destination: request.destination }); }
+    if (!isCanonicalInventoryLocation(params, request.query, request.page, request.status, request.destination, request.sort)) redirect(inventoryHref(request.query, request.page, request.status, request.destination, request.sort));
+    try { inventory = await listingService().listInventory(user.id, { query: request.query, page: request.page, status: request.status, destination: request.destination, sort: request.sort }); }
     catch {
       error = "Saved inventory could not be loaded. Try again or clear the search.";
-      retryHref = inventoryHref(request.query, request.page, request.status, request.destination);
+      retryHref = inventoryHref(request.query, request.page, request.status, request.destination, request.sort);
     }
-    if (inventory && inventory.page !== request.page) redirect(inventoryHref(request.query, inventory.page, request.status, request.destination));
+    if (inventory && inventory.page !== request.page) redirect(inventoryHref(request.query, inventory.page, request.status, request.destination, request.sort));
   }
   return <section className="panel-stack">
-    <ListingDashboard inventory={inventory} query={request.query} status={request.status} destination={request.destination} error={error} invalidSearch={!!request.error} retryHref={retryHref} />
+    <ListingDashboard inventory={inventory} query={request.query} status={request.status} destination={request.destination} sort={request.sort} error={error} invalidSearch={!!request.error} retryHref={retryHref} />
     <aside className="import-tools"><ImportLocalListings /></aside>
   </section>;
 }

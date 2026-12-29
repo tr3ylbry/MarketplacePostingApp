@@ -57,7 +57,7 @@ describe("craigslistMapper", () => {
       "Cross Street (Craigslist)",
     ]);
     expect(formatted.notes).toContain(
-      "Category is currently a scaffolded suggestion from the listing copy.",
+      "Review the category and any contact or address details before sharing.",
     );
   });
 });

@@ -21,7 +21,7 @@ export function ImportLocalListings() {
     finally { setPending(false); }
   }
   return <div><button className="secondary-button" type="button" disabled={pending} onClick={importLocal}>{pending ? "Importing…" : "Import local listings"}</button>
-    <p>Import up to 100 validated listings from this browser origin. Existing database IDs are skipped; browser data is kept.</p>
+    <p>Moving from the older app? Bring in up to 100 listings saved in this browser. Existing IDs are skipped. Your browser copy stays intact.</p>
     {message ? <p role="status">{message}</p> : null}
   </div>;
 }

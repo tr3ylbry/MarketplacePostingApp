@@ -1,16 +1,17 @@
 "use client";
-import { type CreateListingInput, invalidOptionalAmount, validateListingInput } from "../listingFormInput";
+import { type CreateListingInput, listingInputIssues } from "../listingFormInput";
 import { parseListingAmount } from "../../../domain/money";
 import { ListingChanges } from "./ListingChanges";
 import { marketplaceTiles } from "./MarketplacePicker";
-import { toFormInput } from "../listingFormMapping";
+import { toFormInput, type SimilarItem } from "../listingFormMapping";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   type Listing,
   type PlatformSiteKey,
 } from "../../../domain/listing";
 
-import { useEditorGuard, type EditorDestination } from "../EditorNavigation";
+import "./editor.css";
+import { useSignOutGuard, useEditorGuard, type EditorDestination } from "../EditorNavigation";
 
 const exitDescriptions = {
   inventory: "returning to saved listings",
@@ -20,17 +21,15 @@ const exitDescriptions = {
 };
 
 interface ListingFormProps {
+  template?: SimilarItem;
   busy: boolean;
-  hasSavedListings: boolean;
-  mode: "create" | "edit";
+  uncertainCreate: boolean;
   listing: Listing | null;
   latest: Listing | null;
   onReview: (apply: boolean) => void;
   onContinueToPreview: () => void;
   initialSelectedPlatforms: PlatformSiteKey[];
-  onCreate: (input: CreateListingInput) => Promise<boolean>;
-  onSaveAndExit: (input: CreateListingInput, destination: EditorDestination) => Promise<boolean>;
-  onUpdate: (listingId: string, input: CreateListingInput) => Promise<boolean>;
+  onSave: (input: CreateListingInput, destination?: EditorDestination) => Promise<Listing | null>;
   onDelete: (listingId: string) => void;
   onLeave: (destination: EditorDestination) => void;
 }
@@ -71,10 +70,12 @@ const emptyState: CreateListingInput = {
 function buildInitialState(
   listing: Listing | null,
   initialSelectedPlatforms: PlatformSiteKey[],
+  template?: SimilarItem,
 ): CreateListingInput {
   if (!listing) {
     return {
       ...emptyState,
+      ...template,
       selectedPlatforms: initialSelectedPlatforms,
     };
   }
@@ -82,94 +83,53 @@ function buildInitialState(
   return toFormInput(listing);
 }
 
-const lowercaseWords = new Set([
-  "a",
-  "an",
-  "and",
-  "as",
-  "at",
-  "for",
-  "in",
-  "of",
-  "on",
-  "or",
-  "the",
-  "to",
-]);
+type Field = keyof CreateListingInput;
+type TextField = Exclude<Field, "selectedPlatforms" | "imageNames">;
+type FieldOptions = { required?: boolean; hint?: string; placeholder?: string };
 
-const wordOverrides: Record<string, string> = {
-  ebay: "eBay",
-  facebook: "Facebook",
-  youtube: "YouTube",
-};
-
-function formatLabelText(label: string) {
-  return label
-    .split(" ")
-    .map((word, wordIndex) =>
-      word
-        .split("-")
-        .map((segment, segmentIndex) => {
-          const normalized = segment.toLowerCase();
-
-          if (wordOverrides[normalized]) {
-            return wordOverrides[normalized];
-          }
-
-          if (!normalized) {
-            return segment;
-          }
-
-          if (wordIndex > 0 && segmentIndex === 0 && lowercaseWords.has(normalized)) {
-            return normalized;
-          }
-
-          return normalized.charAt(0).toUpperCase() + normalized.slice(1);
-        })
-        .join("-"),
-    )
-    .join(" ");
-}
-
-function RequiredLabel({
-  label,
-  required,
-}: {
-  label: string;
-  required?: boolean;
-}) {
-  return (
-    <span className="field-label">
-      {formatLabelText(label)}
-      {required ? <span className="required-indicator">*</span> : null}
-    </span>
-  );
+function focusIssue(field: Field) {
+  // A draft can retain invalid fields after a marketplace is deselected.
+  // Let the seller reselect it explicitly instead of changing their choices.
+  const control = document.getElementById(`listing-${field}`);
+  const details = control?.closest("details");
+  if (details) details.open = true;
+  const toggle = document.querySelector<HTMLButtonElement>(".site-toggle");
+  if (!control && toggle?.offsetHeight && toggle.getAttribute("aria-expanded") === "false") {
+    toggle.focus();
+    return;
+  }
+  (control ?? document.getElementById("listing-selectedPlatforms"))?.focus();
 }
 
 export function ListingForm({
-  busy,
-  hasSavedListings,
-  mode,
-  listing,
-  latest,
-  onReview,
-  onContinueToPreview,
-  initialSelectedPlatforms,
-  onCreate,
-  onSaveAndExit,
-  onUpdate,
-  onDelete,
-  onLeave,
+  template, busy, uncertainCreate, listing, latest, onReview, onContinueToPreview,
+  initialSelectedPlatforms, onSave, onDelete, onLeave,
 }: ListingFormProps) {
-  const [form, setForm] = useState<CreateListingInput>(
-    buildInitialState(listing, initialSelectedPlatforms),
-  );
+  const [form, setForm] = useState(() => buildInitialState(listing, initialSelectedPlatforms, template));
+  const [editingSites, setEditingSites] = useState(false);
   const [reviewed, setReviewed] = useState(false);
-  const [submitAttempted, setSubmitAttempted] = useState(false);
+  const [validationAttempt, setValidationAttempt] = useState(0);
   const [destination, setDestination] = useState<EditorDestination | null>(null);
-  const showExitModal = destination !== null;
-  const [hasSavedDraft, setHasSavedDraft] = useState(mode === "edit" && Boolean(listing));
   const [isDirty, setIsDirty] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
+  const exitDialog = useRef<HTMLDialogElement>(null);
+  const cancelExit = useRef<HTMLButtonElement>(null);
+  const errorSummary = useRef<HTMLElement>(null);
+  const titleInput = useRef<HTMLInputElement>(null);
+  const returningFromReview = useRef(false);
+
+  const preventExit = isDirty || busy || uncertainCreate || !!latest;
+  useSignOutGuard(preventExit);
+  useEffect(() => {
+    if (!preventExit) return;
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [preventExit]);
+
   useEditorGuard(target => {
     if (busy) {
       window.alert("Wait for the current save or photo change to finish.");
@@ -179,44 +139,27 @@ export function ListingForm({
       window.alert("Review the newer changes or return to editing before leaving.");
       return false;
     }
-    if (!isDirty) return true;
+    if (!preventExit) return true;
     setDestination(target);
     return false;
   });
-  const [showSavedToast, setShowSavedToast] = useState(false);
-  const exitDialog = useRef<HTMLDialogElement>(null);
-  const cancelExit = useRef<HTMLButtonElement>(null);
-  const errorSummary = useRef<HTMLElement>(null);
-  const titleInput = useRef<HTMLInputElement>(null);
-  const [validationAttempt, setValidationAttempt] = useState(0);
-  useEffect(() => { if (mode === "create") titleInput.current?.focus(); }, [mode]);
+
+  useEffect(() => {
+    if (!listing) titleInput.current?.focus();
+  }, [listing]);
 
   useEffect(() => {
     const dialog = exitDialog.current;
-    if (showExitModal && dialog && !dialog.open) { dialog.showModal(); cancelExit.current?.focus(); }
-    else if (!showExitModal && dialog?.open) dialog.close();
-  }, [showExitModal]);
+    if (destination && dialog && !dialog.open) {
+      dialog.showModal();
+      cancelExit.current?.focus();
+    } else if (!destination && dialog?.open) dialog.close();
+  }, [destination]);
 
   useEffect(() => {
     if (validationAttempt) errorSummary.current?.focus();
   }, [validationAttempt]);
 
-
-  useEffect(() => {
-    if (!showSavedToast) {
-      return;
-    }
-
-    const timeoutId = window.setTimeout(() => {
-      setShowSavedToast(false);
-    }, 3000);
-
-    return () => {
-      window.clearTimeout(timeoutId);
-    };
-  }, [showSavedToast]);
-
-  const returningFromReview = useRef(false);
   useEffect(() => {
     if (returningFromReview.current && !latest) {
       returningFromReview.current = false;
@@ -224,25 +167,35 @@ export function ListingForm({
     }
   }, [latest]);
 
-  const nextInput = form;
-
-  const validationErrors = useMemo(() => validateListingInput(nextInput), [nextInput]);
-  const activeErrors = submitAttempted ? validationErrors : [];
-
+  const saved = useMemo(() => listing ? toFormInput(listing) : undefined, [listing]);
+  const issues = useMemo(() => listingInputIssues(form, saved), [form, saved]);
+  const activeErrors = validationAttempt ? issues : [];
+  const showSites = editingSites || !form.selectedPlatforms.length;
   const usesEbay = form.selectedPlatforms.includes("ebay");
   const usesOfferUp = form.selectedPlatforms.includes("offerup");
   const usesFacebook = form.selectedPlatforms.includes("facebook-marketplace");
   const usesCraigslist = form.selectedPlatforms.includes("craigslist");
   const usesReverb = form.selectedPlatforms.includes("reverb");
+  const usesBrand = usesEbay || usesReverb || usesCraigslist || usesOfferUp;
+  const usesModel = usesEbay || usesReverb || usesCraigslist;
+  const usesType = usesEbay || usesOfferUp;
+  const usesCondition = usesEbay || usesOfferUp || usesFacebook || usesCraigslist;
 
-  function updateField<Key extends keyof CreateListingInput>(
-    field: Key,
-    value: CreateListingInput[Key],
-  ) {
+  function hiddenFieldHint(field: Field) {
+    if (field.startsWith("craigslist") && !usesCraigslist) return " Select Craigslist to correct it.";
+    if (["year", "finish", "manufacturerCountry"].includes(field) && !usesReverb) return " Select Reverb to correct it.";
+    if ((field === "brand" && !usesBrand) || (field === "model" && !usesModel) ||
+        (field === "type" && !usesType) || (field === "condition" && !usesCondition)) {
+      return " Select eBay to correct it.";
+    }
+    return "";
+  }
+
+  function updateField<Key extends Field>(field: Key, value: CreateListingInput[Key]) {
     setReviewed(false);
     setIsDirty(true);
-    setShowSavedToast(false);
-    setForm((current) => ({ ...current, [field]: value }));
+    setJustSaved(false);
+    setForm(current => ({ ...current, [field]: value }));
   }
 
   function formatAmount(field: "price" | "shippingRate" | "purchasePrice") {
@@ -252,66 +205,57 @@ export function ListingForm({
     if (form[field] !== formatted) setForm(current => ({ ...current, [field]: formatted }));
   }
 
-  function handleDelete() {
-    if (!listing) {
-      return;
-    }
-
-    onDelete(listing.id);
-  }
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setSubmitAttempted(true);
-
-    if (validationErrors.length > 0) {
+  const canContinue = !!listing && !isDirty;
+  const saveDisabled = uncertainCreate || canContinue || busy;
+  async function save(exit?: EditorDestination) {
+    if (saveDisabled || latest) return;
+    // Close the dialog before directing focus to errors or conflict review.
+    setDestination(null);
+    if (issues.length) {
       setValidationAttempt(value => value + 1);
       return;
     }
-
-    if (mode === "edit" && listing) {
-      const saved = await onUpdate(
-        listing.id,
-        nextInput,
-      );
-      if (!saved) return;
-      setHasSavedDraft(true);
+    const persisted = await onSave(form, exit);
+    if (persisted) {
+      // Render the actual normalized values that now back this version.
+      setForm(toFormInput(persisted));
       setIsDirty(false);
-      setShowSavedToast(true);
-      return;
+      setReviewed(false);
+      setJustSaved(true);
+      setValidationAttempt(0);
     }
-
-    if (!await onCreate(nextInput)) return;
-    setHasSavedDraft(true);
-    setIsDirty(false);
-    setShowSavedToast(true);
+  }
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void save();
   }
 
-  function handleExitClick() {
-    setDestination("inventory");
+  function field(name: TextField, label: string, options: FieldOptions = {}) {
+    const error = activeErrors.find(issue => issue.field === name);
+    const id = `listing-${name}`;
+    const amount = name === "price" || name === "shippingRate" || name === "purchasePrice";
+    const props = {
+      id, value: form[name], placeholder: options.placeholder,
+      "aria-required": options.required,
+      "aria-invalid": !!error,
+      "aria-describedby": error ? `${id}-error` : options.hint ? `${id}-hint` : undefined,
+    };
+    return <div className="editor-field">
+      <label htmlFor={id}>
+        {label}{options.required && <span className="required-indicator" aria-hidden="true">*</span>}
+      </label>
+      {name === "description" ? (
+        <textarea {...props} rows={4} onChange={event => updateField(name, event.target.value)} />
+      ) : (
+        <input {...props} ref={name === "title" ? titleInput : undefined}
+          inputMode={amount ? "decimal" : name === "craigslistPhoneNumber" ? "tel" : name === "youtubeLink" ? "url" : undefined}
+          onChange={event => updateField(name, event.target.value)}
+          onBlur={amount ? () => formatAmount(name) : undefined} />
+      )}
+      {error ? <span id={`${id}-error`} className="editor-error">{error.message}</span>
+        : options.hint && <span id={`${id}-hint`}>{options.hint}</span>}
+    </div>;
   }
-
-  function handleExitWithoutSaving() {
-    if (!destination) return;
-    setDestination(null);
-    onLeave(destination);
-  }
-
-  async function handleSaveAndExit() {
-    setSubmitAttempted(true);
-
-    if (validationErrors.length > 0) {
-      setDestination(null);
-      setValidationAttempt(value => value + 1);
-      return;
-    }
-
-    if (destination) await onSaveAndExit(nextInput, destination);
-    setDestination(null);
-  }
-
-  const canContinue = hasSavedDraft && !isDirty;
-  const isSaveDisabled = mode === "edit" && !isDirty;
 
   return (
     <>
@@ -319,7 +263,7 @@ export function ListingForm({
         cancel={() => {
           returningFromReview.current = true;
           setIsDirty(true);
-          setShowSavedToast(false);
+          setJustSaved(false);
           onReview(false);
         }}
         apply={merged => {
@@ -327,49 +271,47 @@ export function ListingForm({
           setForm(merged);
           setIsDirty(true);
           setReviewed(true);
-          setShowSavedToast(false);
+          setJustSaved(false);
           onReview(true);
         }} />}
-      <section className="panel" hidden={!!latest}>
-        {reviewed && isDirty && <p role="status">Changes combined. Review and save this version.</p>}
-        <div className="panel-header">
-          <div>
-            <p className="panel-kicker">{mode === "edit" ? "Edit Listing" : "Create Listing"}</p>
-            <h2>{mode === "edit" ? "Update Listing" : "Create Listing"}</h2>
-          </div>
-          <div className="preview-actions">
-            {mode === "create" ? (
-              <>
-                {hasSavedListings ? (
-                  <button className="secondary-button" onClick={() => isDirty ? handleExitClick() : onLeave("inventory")} type="button">
-                    Edit & Delete
-                  </button>
-                ) : null}
-                <button className="secondary-button" onClick={handleExitClick} type="button">
-                  Exit To Home
-                </button>
-              </>
-            ) : null}
-            {mode === "edit" ? (
-              <button className="secondary-button" onClick={handleExitClick} type="button">
-                Exit To Home
-              </button>
-            ) : null}
-            {mode === "edit" ? (
-              <button className="secondary-button" onClick={() => isDirty ? setDestination("new") : onLeave("new")} type="button">
-                Create A Listing
-              </button>
-            ) : null}
-            {mode === "edit" && listing ? (
-              <button className="danger-button" onClick={handleDelete} type="button">
-                Delete
-              </button>
-            ) : null}
-          </div>
-        </div>
 
-        <fieldset className="marketplace-preferences" aria-describedby="marketplace-help">
-          <legend>Marketplaces for previews and photo downloads</legend>
+      <section className="panel listing-editor" id="listing-editor" hidden={!!latest}>
+        <header className="editor-header">
+          <div>
+            <h2>{listing ? "Edit listing" : "Create listing"}</h2>
+            {template && !listing
+              ? <p>New unsaved draft. Check the copied text for old prices and contact details. Review your destinations and enter a new price. Photos, contact fields, costs and posting history stay with the original.</p>
+              : <p>Save privately. You decide where and when to post.</p>}
+          </div>
+          <button className="secondary-button" type="button"
+            onClick={() => isDirty ? setDestination("inventory") : onLeave("inventory")}>
+            Close editor
+          </button>
+        </header>
+        {reviewed && isDirty && <p role="status">Changes combined. Review and save this version.</p>}
+
+        {activeErrors.length > 0 && <aside ref={errorSummary} tabIndex={-1} role="alert"
+          aria-labelledby="listing-errors-title" className="editor-failure">
+          <h3 id="listing-errors-title">Complete These Fields</h3>
+          <ul>
+            {activeErrors.map(({ field, message }) => <li key={field}>
+              <button type="button" onClick={() => focusIssue(field)}>{message}{hiddenFieldHint(field)}</button>
+            </li>)}
+          </ul>
+        </aside>}
+
+        <button type="button" className="site-toggle secondary-button"
+          aria-expanded={showSites} aria-controls="listing-selectedPlatforms"
+          disabled={!form.selectedPlatforms.length} onClick={() => setEditingSites(!editingSites)}>
+          {form.selectedPlatforms.length === 1
+            ? marketplaceTiles.find(tile => tile.key === form.selectedPlatforms[0])?.label
+            : `${form.selectedPlatforms.length} marketplaces`}
+          <span>{!form.selectedPlatforms.length ? "Choose at least one" : showSites ? "Done" : "Change"}</span>
+        </button>
+        <fieldset className="marketplace-preferences" id="listing-selectedPlatforms"
+          tabIndex={-1} aria-describedby="marketplace-help"
+          aria-invalid={!!validationAttempt && !form.selectedPlatforms.length}>
+          <legend>Marketplaces</legend>
           <div className="image-chip-row">
             {marketplaceTiles.map(({ key, label }) => (
               <label className="checkbox-row" key={key}>
@@ -380,446 +322,121 @@ export function ListingForm({
               </label>
             ))}
           </div>
-          <p id="marketplace-help">Choose at least one. Save to update previews and photo folders.
-            Removing a selection keeps its fields and any marketplace drafts.</p>
+          <p id="marketplace-help">Pick at least one for previews and photo folders. Deselecting keeps your saved details.</p>
         </fieldset>
 
         <form className="listing-form" onSubmit={handleSubmit}>
-          <p>Save keeps this listing in your private inventory. Required fields are marked *. Marketplace preparation is a separate action.</p>
-          <section className="form-section">
-            <div className="form-section-header">
-              <h3>Shared Fields</h3>
+          <section className="editor-section">
+            <div className="editor-heading">
+              <h3>Item details</h3>
+              <span>* Required to save</span>
             </div>
-
-            <div className="field-row single">
-              <label>
-                <RequiredLabel label="Title" required />
-                <input
-                  ref={titleInput}
-                  aria-required="true"
-                  maxLength={35}
-                  onChange={(event) => updateField("title", event.target.value)}
-                  placeholder="Fender Player Stratocaster"
-                  value={form.title}
-                />
-              </label>
+            {field("title", "Title", {
+              required: true, hint: "At least 4 characters", placeholder: "Fender Player Stratocaster with case",
+            })}
+            <div className="editor-row">
+              {field("price", "Price (USD)", { required: true, placeholder: "250.00" })}
+              {usesCondition && field("condition", "Condition", {
+                placeholder: "Used, excellent",
+                hint: usesOfferUp || usesFacebook || usesCraigslist ? "Needed for your marketplace preview" : undefined,
+              })}
             </div>
-
-            <div className="field-row single">
-              <label>
-                <RequiredLabel label="Description" required />
-                <textarea
-                  aria-required="true"
-                  onChange={(event) => updateField("description", event.target.value)}
-                  placeholder="Include condition details, included accessories, pickup or shipping notes, and anything a buyer should know."
-                  rows={7}
-                  value={form.description}
-                />
-              </label>
-            </div>
-
-            <div className="field-row">
-              <label>
-                <RequiredLabel label="Price" required />
-                <input
-                  aria-required="true"
-                  inputMode="decimal"
-                  aria-invalid={submitAttempted && !(parseListingAmount(form.price) > 0)}
-                  onChange={event => updateField("price", event.target.value)}
-                  onBlur={() => formatAmount("price")}
-                  placeholder="39.00"
-                  type="text"
-                  value={form.price}
-                />
-              </label>
-
-              {(usesEbay || usesOfferUp || usesFacebook || usesCraigslist) ? (
-                <label>
-                  <RequiredLabel label="Condition" required={usesOfferUp || usesFacebook || usesCraigslist} />
-                  <input
-                    maxLength={35}
-                    onChange={(event) => updateField("condition", event.target.value)}
-                    placeholder="Like New"
-                    value={form.condition}
-                  />
-                </label>
-              ) : null}
-            </div>
+            {field("description", "Description", {
+              required: true, hint: "At least 20 characters",
+              placeholder: "Describe the condition, any flaws, what’s included and how buyers can get it.",
+            })}
+            {usesBrand && <div className="editor-row">
+              {field("brand", "Brand / Make", { required: usesReverb, placeholder: "Fender" })}
+              {usesModel && field("model", "Model", { required: usesReverb, placeholder: "Player Stratocaster" })}
+              {usesType && field("type", "Type", { placeholder: "Electric guitar" })}
+            </div>}
           </section>
 
-          {usesEbay ? (
-            <section className="form-section">
-              <div className="form-section-header">
-                <h3>{usesReverb ? "eBay and Reverb Fields" : "eBay Fields"}</h3>
+          {usesCraigslist && <section className="editor-section">
+            <h3>Craigslist contact</h3>
+            {(!form.brand.trim() || !form.model.trim()) && <span className="editor-guide">Add the make and model to complete the Craigslist preview.</span>}
+            <div className="editor-row">
+              {field("craigslistCity", "City", { required: true })}
+              {field("craigslistZipCode", "Zip Code", { required: true })}
+            </div>
+            <div className="editor-row">
+              {field("craigslistContactName", "Contact Name", { required: true })}
+              {field("craigslistPhoneNumber", "Phone Number", { required: true })}
+            </div>
+            <details>
+              <summary>Address and dimensions (optional)</summary>
+              <div className="editor-row">
+                {field("craigslistStreet", "Street")}
+                {field("craigslistCrossStreet", "Cross Street")}
+                {field("craigslistSizeDimensions", "Size / Dimensions")}
               </div>
-              <p className="section-helper">
-                The preview uses your saved title and condition and suggests a category.
-              </p>
+            </details>
+          </section>}
 
-              <div className="field-row">
-                <label>
-                  <RequiredLabel label="Brand" required={usesReverb} />
-                  <input
-                    maxLength={35}
-                    onChange={(event) => updateField("brand", event.target.value)}
-                    placeholder="Tiptop Audio"
-                    value={form.brand}
-                  />
-                </label>
-
-                <label>
-                  <RequiredLabel label="Type" />
-                  <input
-                    maxLength={35}
-                    onChange={(event) => updateField("type", event.target.value)}
-                    placeholder="Power Cable"
-                    value={form.type}
-                  />
-                </label>
-
-                <label>
-                  <RequiredLabel label="Model" required={usesReverb} />
-                  <input
-                    maxLength={35}
-                    onChange={(event) => updateField("model", event.target.value)}
-                    placeholder="10 To 16 Pin Eurorack Cable"
-                    value={form.model}
-                  />
-                </label>
+          {usesReverb && <section className="editor-section">
+            <h3>Reverb</h3>
+            {field("reverbCategory", "Reverb category", { hint: "For your preview. Confirm the category on Reverb." })}
+            <div className="editor-row">
+              {field("shippingRate", "Shipping Rate (USD)", {
+                required: true, hint: "Enter 0 for free shipping", placeholder: "0.00",
+              })}
+              {field("purchasePrice", "What You Paid (USD)", { placeholder: "Optional" })}
+            </div>
+            <details>
+              <summary>Year, finish, origin and video (optional)</summary>
+              <div className="editor-row">
+                {field("year", "Year")}
+                {field("finish", "Finish")}
+                {field("manufacturerCountry", "Manufacturer’s Country")}
               </div>
-            </section>
-          ) : null}
+              {field("youtubeLink", "YouTube Link")}
+            </details>
+          </section>}
 
-          {(usesOfferUp || usesFacebook) ? (
-            <section className="form-section">
-              <div className="form-section-header">
-                <h3>
-                  {usesOfferUp && usesFacebook
-                    ? "OfferUp / Facebook Marketplace Fields"
-                    : usesOfferUp
-                      ? "OfferUp Fields"
-                      : "Facebook Marketplace Fields"}
-                </h3>
-              </div>
-
-              <p className="section-helper">
-                Category suggestions for these previews will be generated from the
-                listing title and description.
-              </p>
-
-              {usesOfferUp ? (
-                <div className="field-row">
-                  <label>
-                    <RequiredLabel label="Brand" required={usesReverb} />
-                    <input
-                      maxLength={35}
-                      onChange={(event) => updateField("brand", event.target.value)}
-                      placeholder="Boss"
-                      value={form.brand}
-                    />
-                  </label>
-
-                  <label>
-                    <RequiredLabel label="Type" />
-                    <input
-                      maxLength={35}
-                      onChange={(event) => updateField("type", event.target.value)}
-                      placeholder="Looper"
-                      value={form.type}
-                    />
-                  </label>
-                </div>
-              ) : null}
-            </section>
-          ) : null}
-
-          {usesCraigslist ? (
-            <section className="form-section">
-              <div className="form-section-header">
-                <h3>Craigslist Fields</h3>
-              </div>
-
-              <p className="section-helper">
-                Craigslist category will be suggested automatically in the preview.
-              </p>
-
-              <div className="field-row">
-                <label>
-                  <RequiredLabel label="Make / Manufacturer" required />
-                  <input
-                    maxLength={35}
-                    onChange={(event) => updateField("brand", event.target.value)}
-                    placeholder="Yamaha"
-                    value={form.brand}
-                  />
-                </label>
-
-                <label>
-                  <RequiredLabel label="Model Name / Number" required />
-                  <input
-                    maxLength={35}
-                    onChange={(event) => updateField("model", event.target.value)}
-                    placeholder="P-125"
-                    value={form.model}
-                  />
-                </label>
-              </div>
-
-              <div className="field-row">
-                <label>
-                  <RequiredLabel label="City" required />
-                  <input
-                    maxLength={35}
-                    onChange={(event) => updateField("craigslistCity", event.target.value)}
-                    placeholder="North Phoenix"
-                    value={form.craigslistCity}
-                  />
-                </label>
-
-                <label>
-                  <RequiredLabel label="Zip Code" required />
-                  <input
-                    maxLength={35}
-                    onChange={(event) => updateField("craigslistZipCode", event.target.value)}
-                    placeholder="85032"
-                    value={form.craigslistZipCode}
-                  />
-                </label>
-
-                <label>
-                  <RequiredLabel label="Contact Name" required />
-                  <input
-                    maxLength={35}
-                    onChange={(event) => updateField("craigslistContactName", event.target.value)}
-                    placeholder="Trey"
-                    value={form.craigslistContactName}
-                  />
-                </label>
-              </div>
-
-              <div className="field-row">
-                <label>
-                  <RequiredLabel label="Phone Number" required />
-                  <input
-                    maxLength={35}
-                    onChange={(event) => updateField("craigslistPhoneNumber", event.target.value)}
-                    placeholder="602-555-0199"
-                    value={form.craigslistPhoneNumber}
-                  />
-                </label>
-
-                <label>
-                  <RequiredLabel label="Size / Dimensions" />
-                  <input
-                    maxLength={35}
-                    onChange={(event) =>
-                      updateField("craigslistSizeDimensions", event.target.value)
-                    }
-                    placeholder="24 x 16 x 6"
-                    value={form.craigslistSizeDimensions}
-                  />
-                </label>
-
-                <label>
-                  <RequiredLabel label="Street" />
-                  <input
-                    maxLength={35}
-                    onChange={(event) => updateField("craigslistStreet", event.target.value)}
-                    placeholder="Greenway Rd"
-                    value={form.craigslistStreet}
-                  />
-                </label>
-              </div>
-
-              <div className="field-row single">
-                <label>
-                  <RequiredLabel label="Cross Street" />
-                  <input
-                    maxLength={35}
-                    onChange={(event) => updateField("craigslistCrossStreet", event.target.value)}
-                    placeholder="32nd St"
-                    value={form.craigslistCrossStreet}
-                  />
-                </label>
-              </div>
-            </section>
-          ) : null}
-
-          {usesReverb ? (
-            <section className="form-section">
-              <div className="form-section-header">
-                <h3>Reverb Fields</h3>
-              </div>
-
-              <p className="section-helper">
-                Reverb categories will be suggested automatically in the preview.
-              </p>
-
-              {!usesEbay && (
-                <div className="field-row">
-                  <label>
-                    <RequiredLabel label="Brand" required />
-                    <input
-                      maxLength={35}
-                      onChange={(event) => updateField("brand", event.target.value)}
-                      placeholder="Gibson"
-                      value={form.brand}
-                    />
-                  </label>
-
-                  <label>
-                    <RequiredLabel label="Model" required />
-                    <input
-                      maxLength={35}
-                      onChange={(event) => updateField("model", event.target.value)}
-                      placeholder="Les Paul Studio"
-                      value={form.model}
-                    />
-                  </label>
-                </div>
-              )}
-
-              <div className="field-row single">
-                <label>
-                  <RequiredLabel label="Shipping Rate" required />
-                  <input
-                    inputMode="decimal"
-                    aria-required="true"
-                    aria-invalid={submitAttempted && !Number.isFinite(parseListingAmount(form.shippingRate))}
-                    onChange={event => updateField("shippingRate", event.target.value)}
-                    onBlur={() => formatAmount("shippingRate")}
-                    placeholder="49.99"
-                    type="text"
-                    value={form.shippingRate}
-                  />
-                </label>
-              </div>
-
-              <div className="field-row">
-                <label>
-                  <RequiredLabel label="Year" />
-                  <input
-                    maxLength={35}
-                    onChange={(event) => updateField("year", event.target.value)}
-                    placeholder="2018"
-                    value={form.year}
-                  />
-                </label>
-
-                <label>
-                  <RequiredLabel label="Finish" />
-                  <input
-                    maxLength={35}
-                    onChange={(event) => updateField("finish", event.target.value)}
-                    placeholder="Smokehouse Burst"
-                    value={form.finish}
-                  />
-                </label>
-
-                <label>
-                  <RequiredLabel label="Manufacturer's Country" />
-                  <input
-                    maxLength={35}
-                    onChange={(event) => updateField("manufacturerCountry", event.target.value)}
-                    placeholder="USA"
-                    value={form.manufacturerCountry}
-                  />
-                </label>
-              </div>
-
-              <div className="field-row">
-                <label>
-                  <RequiredLabel label="What You Paid" />
-                  <input
-                    inputMode="decimal"
-                    aria-invalid={submitAttempted && invalidOptionalAmount(form.purchasePrice)}
-                    onChange={event => updateField("purchasePrice", event.target.value)}
-                    onBlur={() => formatAmount("purchasePrice")}
-                    placeholder="850.00"
-                    type="text"
-                    value={form.purchasePrice}
-                  />
-                </label>
-
-                <label>
-                  <RequiredLabel label="YouTube Link" />
-                  <input
-                    maxLength={35}
-                    onChange={(event) => updateField("youtubeLink", event.target.value)}
-                    placeholder="youtu.be/demo"
-                    value={form.youtubeLink}
-                  />
-                </label>
-              </div>
-            </section>
-          ) : null}
-
-          {!listing ? <p>Save this listing to upload persistent photos.</p> : null}
-
-          <div className="form-footer-actions">
-            <button className="primary-button" disabled={isSaveDisabled} type="submit">
-              {mode === "edit" ? "Save Changes" : "Save Listing"}
+          <div className="editor-save">
+            <div role={justSaved ? "status" : undefined}>
+              {uncertainCreate ? "Check inventory before saving again."
+                : isDirty ? "Unsaved changes"
+                : justSaved ? <strong>Saved!</strong>
+                : listing ? "Saved in inventory" : "Save to add photos"}
+              {canContinue && <span>Continue to marketplace previews or add photos below.</span>}
+            </div>
+            <button className={canContinue ? "secondary-button" : "primary-button"} disabled={saveDisabled} type="submit">
+              {listing ? "Save Changes" : "Save Listing"}
             </button>
-            {canContinue ? (
-              <button
-                className="secondary-button continue-button"
-                onClick={onContinueToPreview}
-                type="button"
-              >
-                Continue
-              </button>
-            ) : null}
+            {canContinue && <button className="primary-button" onClick={onContinueToPreview} type="button">
+              Continue
+            </button>}
           </div>
         </form>
+        <div className="editor-other">
+          {listing ? <>
+            <button className="secondary-button" type="button"
+              onClick={() => isDirty ? setDestination("new") : onLeave("new")}>Start another listing</button>
+            <button className="danger-button" type="button" onClick={() => onDelete(listing.id)}>Delete</button>
+          </> : <button className="secondary-button" type="button"
+            onClick={() => isDirty ? setDestination("inventory") : onLeave("inventory")}>Back to inventory</button>}
+        </div>
       </section>
 
-      {!latest && activeErrors.length > 0 ? (
-        <aside ref={errorSummary} tabIndex={-1} role="alert" aria-labelledby="listing-errors-title" className="validation-dock">
-          <div className="validation-card">
-            <p className="panel-kicker">Missing Fields</p>
-            <h2 id="listing-errors-title">Complete These Fields</h2>
-            <ul className="validation-list">
-              {activeErrors.map((error) => (
-                <li key={error}>{error}</li>
-              ))}
-            </ul>
-          </div>
-        </aside>
-      ) : null}
-
-      {!latest && showSavedToast ? (
-        <div aria-live="polite" className="save-toast" role="status">
-          <strong>Saved!</strong>
-          <span>Your listing changes are ready.</span>
-        </div>
-      ) : null}
-
       <dialog ref={exitDialog} onCancel={() => setDestination(null)}
-        aria-labelledby="exit-create-title"
-        className="modal-card"
-      >
+        aria-labelledby="exit-create-title" className="modal-card">
         <p className="panel-kicker">Exit Listing</p>
         <h2 id="exit-create-title">Save Before Leaving?</h2>
-        <p className="modal-copy">
-          Save your changes before {destination && exitDescriptions[destination]}, or leave without saving.
+        <p className="modal-copy">{uncertainCreate
+          ? "Check inventory before saving again. Leaving will discard your unsaved edits."
+          : `Save your changes before ${destination && exitDescriptions[destination]}, or leave without saving.`}
         </p>
         <div className="modal-actions">
-          <button className="primary-button" onClick={handleSaveAndExit} type="button">
+          <button className="primary-button" onClick={() => destination && save(destination)} disabled={saveDisabled} type="button">
             Save And Exit
           </button>
-          <button
-            className="secondary-button"
-            onClick={handleExitWithoutSaving}
-            type="button"
-          >
-            Exit Without Saving
-          </button>
-          <button
-            ref={cancelExit}
-            className="secondary-button"
-            onClick={() => setDestination(null)}
-            type="button"
-          >
+          <button className="secondary-button" onClick={() => {
+            if (!destination) return;
+            setDestination(null);
+            onLeave(destination);
+          }} type="button">Exit Without Saving</button>
+          <button ref={cancelExit} className="secondary-button" onClick={() => setDestination(null)} type="button">
             Cancel
           </button>
         </div>

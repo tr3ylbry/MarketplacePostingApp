@@ -1,7 +1,16 @@
 import { createListingFromForm as createListing } from "../features/listings/listingFormMapping";
 import { validateListingInput } from "../features/listings/listingFormInput";
+import { getListingAgeLabel } from "./listing";
 
 describe("listing domain", () => {
+  it.each([
+    [0, "Just now"], [59, "Just now"], [60, "1m ago"], [3599, "59m ago"],
+    [3600, "1h ago"], [86399, "23h ago"], [86400, "1d ago"],
+  ] as const)("shows time since creation after %i seconds", (seconds, label) => {
+    const created = "2026-01-01T12:00:00Z";
+    expect(getListingAgeLabel(created, Date.parse(created) + seconds * 1000)).toBe(label);
+  });
+
   it("creates a normalized draft listing", () => {
     const listing = createListing({
       selectedPlatforms: ["ebay", "craigslist", "reverb"],

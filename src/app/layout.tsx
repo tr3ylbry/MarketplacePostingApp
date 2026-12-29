@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { StudioNav } from "./StudioNav";
 import { EditorNavigation } from "../features/listings/EditorNavigation";
 import "../styles.css";
+import "./studio.css";
 
 export const metadata: Metadata = { title: "Marketplace Posting Assistant", description: "Draft once and prepare listings for each marketplace." };
 export default function RootLayout({ children }: { children: React.ReactNode }) {

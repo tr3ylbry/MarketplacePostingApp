@@ -108,7 +108,7 @@ it("extends but never shortens provider retention, preserving it through edits a
   await access.createProviderReadAccess(a, listing.id, image.id); const second = await retained();
   expect(Date.parse(second!)).toBeGreaterThan(Date.parse(first!));
   await repository.retainForProvider(a, listing.id, image.id, first!); expect(await retained()).toBe(second);
-  await service.reorder(a, listing.id, [image.id]); expect(await retained()).toBe(second);
+  await service.reorder(a, listing.id, [image.id], [image.id]); expect(await retained()).toBe(second);
   const current = (await listings.getById(a, listing.id))!;
   await createListingService(listings).updateListing(a, listing.id, current, current.updatedAt);
   expect(await retained()).toBe(second);
@@ -172,7 +172,7 @@ it("rejects cross-user prepare/finalize/delete/reorder and injected owners/paths
   await expect(service.finalize(b, la.id, ib.id)).rejects.toThrow("not found");
   await expect(service.finalize(a, la.id, ib.id)).rejects.toThrow();
   await expect(service.remove(b, la.id, ia.id)).rejects.toThrow("not found");
-  await expect(service.reorder(b, la.id, [ia.id])).rejects.toThrow("not found");
+  await expect(service.reorder(b, la.id, [ia.id], [ia.id])).rejects.toThrow("not found");
   expect(storage.deleted).toEqual([]); expect((await listings.getById(a, la.id))?.images).toHaveLength(1);
 });
 it("rejects invalid MIME, size and filename before reserving or contacting storage", async () => {
@@ -189,11 +189,29 @@ it("counts pending reservations and legacy images atomically under concurrent pr
 });
 it("reorders transactionally without unique-order collisions, retaining IDs and bytes", async () => {
   const listing = await listings.create(a, listingFixture()), first = await saved(a, listing.id), second = await saved(a, listing.id);
-  await service.reorder(a, listing.id, [second.id, first.id]);
+  await service.reorder(a, listing.id, [second.id, first.id], [first.id, second.id]);
   expect((await listings.getById(a, listing.id))?.images.map(image => image.id)).toEqual([second.id, first.id]);
-  await expect(service.reorder(a, listing.id, [second.id, second.id])).rejects.toThrow();
-  await expect(service.reorder(a, listing.id, [first.id])).rejects.toThrow();
+  await expect(service.reorder(a, listing.id, [second.id, second.id], [second.id, first.id])).rejects.toThrow();
+  await expect(service.reorder(a, listing.id, [first.id], [second.id, first.id])).rejects.toThrow();
   expect(storage.objects.size).toBe(2); expect(storage.deleted).toEqual([]);
+});
+it("permits only one concurrent reorder from a shared photo order, without changing the winner on stale replay", async () => {
+  const listing = await listings.create(a, listingFixture());
+  const first = await saved(a, listing.id), second = await saved(a, listing.id), third = await saved(a, listing.id);
+  const before = [first.id, second.id, third.id];
+  const changes = [[third.id, first.id, second.id], [second.id, third.id, first.id]];
+  const results = await Promise.allSettled(changes.map(order => service.reorder(a, listing.id, order, before)));
+  expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+  const loser = results.find(result => result.status === "rejected");
+  expect(loser?.reason).toMatchObject({ message: expect.stringContaining("photo order changed") });
+  const winner = changes[results.findIndex(result => result.status === "fulfilled")];
+  const committed = await listings.getById(a, listing.id);
+  expect(committed?.images.map(image => image.id)).toEqual(winner);
+  await expect(service.reorder(a, listing.id, before, before)).rejects.toThrow("photo order changed");
+  await expect(service.reorder(a, listing.id, before, undefined)).rejects.toThrow();
+  expect(await listings.getById(a, listing.id)).toEqual(committed);
+  expect(storage.objects.size).toBe(3);
+  expect(storage.deleted).toEqual([]);
 });
 it("appends to valid legacy ordering gaps and enforces relational image constraints", async () => {
   const listing = listingFixture(); listing.images = imagesFromNames(listing.id, ["legacy.png"]); listing.images[0].order = 1;

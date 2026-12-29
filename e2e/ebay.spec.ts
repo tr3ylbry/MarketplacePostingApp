@@ -355,7 +355,7 @@ test("keyboard and mobile local walkthrough with simulated providers", async ({ 
     await page.getByLabel("Brand", { exact: false }).first().fill("Synthetic");
     await page.getByLabel("Model", { exact: false }).first().fill("Test Pedal");
     await page.getByLabel("Shipping Rate", { exact: false }).fill("0");
-    const exit = page.getByRole("button", { name: "Exit To Home", exact: true });
+    const exit = page.getByRole("button", { name: "Close editor", exact: true });
     await exit.focus(); await page.keyboard.press("Enter");
     const dialog = page.getByRole("dialog", { name: "Save Before Leaving?" });
     await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
@@ -379,6 +379,7 @@ test("keyboard and mobile local walkthrough with simulated providers", async ({ 
     for (const row of (await pool.query("SELECT pathname FROM listing_images WHERE listing_id=$1", [listingId])).rows) paths.add(row.pathname);
     await page.getByRole("button", { name: "Move synthetic-rear.png earlier", exact: true }).focus(); await page.keyboard.press("Enter");
     await expect(page.getByRole("listitem", { name: "Photo 1: synthetic-rear.png", exact: true })).toBeFocused();
+    page.once("dialog", dialog => dialog.accept());
     await page.getByRole("button", { name: "Remove synthetic-rear.png", exact: true }).focus(); await page.keyboard.press("Enter");
     await expect(page.getByRole("listitem", { name: "Photo 1: " + frontName, exact: true })).toBeFocused();
     await expect(page.getByRole("status").filter({ hasText: "Photo removed from this local listing." })).toBeVisible();

@@ -1,0 +1,119 @@
+/* Shared workspace and arrival */
+.signin-brand {
+  padding: 24px clamp(12px, 5vw, 72px);
+  background: var(--night);
+  color: #fff;
+}
+.signin-brand + .app-shell { max-width: 68rem; margin: auto; }
+.signin-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(18rem, 1fr);
+  gap: clamp(32px, 6vw, 88px);
+  align-items: center;
+  padding-block: 12vh;
+}
+.signin-layout h2 { line-height: 1.1; font-size: clamp(2rem, 4.5vw, 3.5rem); letter-spacing: -.045em; margin: 0; }
+.signin-layout h3 { margin: 0; font-size: 1.4rem; }
+.signin-layout > div > p:not(.panel-kicker,[role=alert]) { color: var(--muted); line-height: 1.65; max-width: 46ch; }
+.signin-layout button { width: 100%; min-height: 46px; }
+.studio-nav a:focus-visible { outline-color: #91f5e5; }
+.studio-welcome {
+  padding: clamp(18px, 3vw, 36px);
+  background: #e4f7f4;
+  border-inline-start: 4px solid var(--teal);
+  margin: 20px 0;
+}
+.studio-welcome h3 { font-size: 1.25rem; margin: 0; color: #075d51; }
+.studio-welcome p { max-width: 64ch; color: #244957; margin: 8px 0 0; }
+.inventory-panel [role=alert] { color: #981438; }
+.search-summary a { margin-inline-start: auto; font-weight: 550; font-size: .88rem; padding-block: 8px; }
+.totals dd, .listing-price { font-variant-numeric: tabular-nums; }
+.inventory-search :is(input,select) { min-width: 0; }
+.inventory-search label:nth-child(3) { flex-grow: 1.3; }
+.inventory-search label:nth-child(2) { flex-basis: 7rem; }
+.listing-card-actions summary { min-height: 44px; min-width: 44px; }
+.listing-card h3 a { display: inline-block; min-height: 24px; }
+.listing-card > a { font-weight: 600; font-size: .88rem; padding: 6px 0; }
+.listing-card:focus-within { border-color: var(--brand); }
+.status-archived { color: #425269; background: #e9eef5; }
+
+/* Text inventory and the opt-in photo grid share one list and tab order. */
+.dashboard-list:not(:has(.cover)) {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: white;
+}
+.listing-card:not(:has(.cover)) {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(5rem, .5fr) minmax(10rem, .65fr);
+  grid-template-areas: "title sites price controls" "category sites price controls";
+  gap: 4px 22px;
+  padding: 18px;
+  border: 0;
+  box-shadow: none;
+  border-radius: 0;
+  background: transparent;
+}
+.listing-card:not(:has(.cover)) + .listing-card { border-top: 1px solid var(--line); }
+.listing-card:not(:has(.cover)):is(:hover, :focus-within) { background: #f3f7ff; }
+.listing-card-header { grid-area: title; }
+.listing-category { grid-area: category; }
+.listing-price { grid-area: price; }
+.destinations { grid-area: sites; }
+.listing-card-actions { grid-area: controls; }
+.listing-card:not(:has(.cover)) .listing-card-actions {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  gap: 6px;
+  justify-content: flex-end;
+}
+.listing-card:not(:has(.cover)) .listing-card-actions a { margin: 0; padding-inline: 14px; }
+.listing-card:not(:has(.cover)) .destinations { margin: 0; }
+.listing-card:not(:has(.cover)) .listing-price { margin: 0; font-size: 1.05rem; }
+.listing-card:not(:has(.cover)) > a { grid-column: 1 / -1; justify-self: start; }
+.picker-actions { flex-wrap: wrap; justify-content: flex-end; color: var(--muted); font-size: .9rem; }
+.picker-actions .primary-button { min-width: min(100%, 9rem); }
+.overview-title, .listing-overview nav { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.overview-title h2 { flex: 1 1 16rem; }
+.listing-overview nav { margin: 12px 0; gap: 0 24px; }
+.listing-overview nav a { font-weight: 600; padding-block: 11px; font-size: .92rem; }
+.detail-status { border-top: 1px solid var(--line); font-size: .9rem; }
+.detail-status .inventory-search { max-width: 28rem; }
+.detail-status p:last-child { margin-bottom: 0; }
+:is(#marketplace-progress,#listing-photos,#manual-preview,#manual-heading) { scroll-margin-top: 16px; }
+
+@media (max-width: 1170px) {
+  .listing-card:not(:has(.cover)) {
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(7rem, .8fr);
+    grid-template-areas: "title sites price" "category sites controls";
+    gap: 6px 16px;
+  }
+  .listing-card:not(:has(.cover)) .listing-price { justify-self: end; }
+}
+@media (max-width: 780px) {
+  .signin-layout { grid-template-columns: 1fr; padding-block: 24px; gap: 12px; }
+  .search-summary { gap: 4px 10px; }
+  .search-summary a { margin: 0; }
+  .listing-card:not(:has(.cover)) {
+    padding: 14px;
+    grid-template-areas: "title title" "category category" "sites sites" "price controls";
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+    gap: 6px;
+  }
+  .listing-card:not(:has(.cover)) .listing-price { justify-self: start; }
+  .listing-card:not(:has(.cover)) .listing-card-actions { font-size: .76rem; }
+  .inventory-panel .inventory-search label { flex-basis: 44%; }
+  .inventory-panel .inventory-search label:first-child { flex-basis: 100%; }
+  .marketplace-grid .marketplace-tile { min-height: 104px; padding: 10px; gap: 6px; }
+  .marketplace-grid .marketplace-icon-shell { height: 52px; width: 52px; flex-basis: 52px; border-radius: 12px; }
+  .detail-status .inventory-search label { flex-basis: 7rem; }
+  .detail-status .inventory-search button { flex-basis: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  button, .marketplace-tile, .photo-tile { transition: none; }
+  button:active:not(:disabled), .marketplace-tile:active, .photo-tile:active { transform: none; }
+}

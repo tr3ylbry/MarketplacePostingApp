@@ -1,4 +1,5 @@
 import { createListingFromForm as createListing } from "../features/listings/listingFormMapping";
+import { listingFixture } from "../test/fixtures";
 import { ebayMapper } from "./ebay";
 
 describe("ebayMapper", () => {
@@ -59,7 +60,19 @@ describe("ebayMapper", () => {
     expect(ebayMapper.validate(listing).warnings).toContain("Title truncated to 80 characters for eBay.");
     expect(ebayMapper.validate(listing).warnings).toContain("Using first 24 images for eBay.");
     expect(formatted.notes).toContain(
-      "Category is currently a scaffolded suggestion from the listing copy.",
+      "Check the category, shipping and payment details on eBay before posting.",
     );
   });
+});
+
+it.each(["🎸", "e\u0301", "👩‍🎨"])("keeps %s intact at the manual preview length boundary", cluster => {
+  const listing = listingFixture({ title: "a".repeat(78) + cluster + " sale" });
+  expect(ebayMapper.createDraft(listing).fields.find(field => field.key === "title")?.value).toBe("a".repeat(78) + "…");
+});
+
+it("keeps category guesses and posting instructions out of buyer copy", () => {
+  const listing = listingFixture({ description: "Good shape. Includes original bag.\n\nPickup only." });
+  const draft = ebayMapper.createDraft(listing);
+  expect(draft.fields.find(field => field.key === "description")?.value).toBe(listing.description);
+  expect(draft.fields.find(field => field.key === "category")?.value).toBe("Suggested: Guitars");
 });

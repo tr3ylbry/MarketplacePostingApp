@@ -9,6 +9,6 @@ export interface ImageRepository {
   finalize(owner: OwnerId, listingId: string, imageId: string, source: BlobImageSource): Promise<void>;
   get(owner: OwnerId, listingId: string, imageId: string): Promise<ListingImage | null>;
   remove(owner: OwnerId, listingId: string, imageId: string): Promise<string[]>;
-  reorder(owner: OwnerId, listingId: string, imageIds: string[]): Promise<void>;
+  reorder(owner: OwnerId, listingId: string, imageIds: string[], expectedOrder: string[]): Promise<void>;
   cancel(owner: OwnerId, listingId: string, imageId: string): Promise<string[]>;
 }

@@ -32,6 +32,6 @@ export async function finalizeImageAction(listingId: string, imageId: string) {
 export async function removeImageAction(listingId: string, imageId: string) {
   return perform(async owner => { await imageService().remove(owner, listingId, imageId); return updated(owner, listingId); });
 }
-export async function reorderImagesAction(listingId: string, imageIds: unknown) {
-  return perform(async owner => { await imageService().reorder(owner, listingId, imageIds); return updated(owner, listingId); });
+export async function reorderImagesAction(listingId: string, imageIds: unknown, expectedOrder: unknown) {
+  return perform(async owner => { await imageService().reorder(owner, listingId, imageIds, expectedOrder); return updated(owner, listingId); });
 }

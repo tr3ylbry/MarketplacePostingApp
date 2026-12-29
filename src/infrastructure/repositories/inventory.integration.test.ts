@@ -247,3 +247,33 @@ it("sums matching open asking prices across pages without sold, archived or fore
   expect(inventory.overview).toMatchObject({ active: 1, draft: 25, sold: 1 });
   expect(Number(inventory.overview?.openValue)).toBe(26 * 250);
 });
+
+it("sorts the entire owner's result by numeric price or date with deterministic ID ties", async () => {
+  const items = await seed(owner, Array.from({ length: 28 }, (_, i) => "Guitar " + i));
+  await seed(other, ["Guitar"]);
+  await db.update(schema.listings).set({ askingPriceAmount: "0.01", updatedAt: "2026-02-01T00:00:00Z" }).where(eq(schema.listings.id, items[26].id));
+  await db.update(schema.listings).set({ askingPriceAmount: "1000", createdAt: "2025-02-01T00:00:00Z" }).where(eq(schema.listings.id, items[27].id));
+  const request = { query: "guitar", page: 1 };
+  for (const sort of ["price-high", "oldest", "price-low", "updated"] as const) {
+    const result = await repository.listInventory(owner, { ...request, sort });
+    expect(result.items[0].id).toBe(items[sort === "updated" || sort === "price-low" ? 26 : 27].id);
+    expect(result.items[1].id).toBe(items[0].id);
+    expect(result.matchingCount).toBe(28);
+  }
+  const second = await repository.listInventory(owner, { ...request, sort: "price-high", page: 2 });
+  expect(second.items.map(item => item.id)).toEqual(items.slice(24, 27).map(item => item.id));
+});
+
+it("limits the ad follow-up queue to closed records, including a deselected destination", async () => {
+  for (const status of ["active", "draft", "sold", "archived"] as const) {
+    const listing = listingFixture({ selectedPlatforms: ["offerup"] });
+    await repository.create(owner, listing);
+    await repository.setManualPost(owner, listing.id, "offerup", true, listing.updatedAt);
+    const posted = (await repository.getById(owner, listing.id))!;
+    await repository.update(owner, { ...posted, status, selectedPlatforms: [] }, posted.updatedAt);
+  }
+  const filter = { query: "", page: 1, destination: "closed-notes" as const };
+  expect((await repository.listInventory(owner, filter)).items.map(item => item.status).sort()).toEqual(["archived", "sold"]);
+  expect((await repository.listInventory(other, filter)).matchingCount).toBe(0);
+  expect((await repository.listInventory(owner, { ...filter, status: "draft" })).matchingCount).toBe(0);
+});
