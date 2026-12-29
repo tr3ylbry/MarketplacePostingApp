@@ -16,6 +16,30 @@ export function EbayPrivatePhotos({ listingId, version, photos, connected, simul
     const timer = window.setTimeout(() => setNow(Date.now()), Math.min(2147483647, Math.max(0, nextExpiry - Date.now())));
     return () => window.clearTimeout(timer);
   }, [reviews, now]);
+  function validatePhoto(photoId: string) {
+    // A transition can defer rendering until its promise settles. Withdraw
+    // the old result in the click update, before starting the new check.
+    setError("");
+    setReviews(previous => {
+      const next = { ...previous };
+      delete next[photoId];
+      return next;
+    });
+    start(async () => {
+      try {
+        const result = await prepareEbayPrivateImageAction(listingId, version, photoId);
+        if (!result.ok) {
+          setError(result.error);
+          return;
+        }
+        setNow(Date.now());
+        setReviews(previous => ({ ...previous, [photoId]: result.data }));
+      } catch {
+        setError("Private photo preparation could not be completed.");
+      }
+    });
+  }
+
   return <section className="panel" aria-labelledby="private-photo-title" aria-busy={busy}>
     <h2 id="private-photo-title">Private photo preparation — SANDBOX</h2>
     <p>Validate one saved private JPEG or PNG at a time. Nothing is uploaded to eBay. Results are temporary and do not authorize an export.</p>
@@ -23,11 +47,7 @@ export function EbayPrivatePhotos({ listingId, version, photos, connected, simul
     {!connected ? <p>Connect your verified Sandbox seller before preparing photos.</p> : null}
     {!photos.length ? <p>No local photos. Add a saved private photo through the listing editor.</p> : <ol>{photos.map(photo => <li key={photo.id}>
       <p>Photo {photo.order + 1}: {photo.name} · {photo.supported ? "Local private photo available" : "Unsupported local photo — save a private JPEG or PNG"}</p>
-      <button disabled={!hydrated || busy || !connected || !photo.supported} onClick={() => start(async () => {
-        setError(""); setReviews(previous => { const next = { ...previous }; delete next[photo.id]; return next; });
-        try { const result = await prepareEbayPrivateImageAction(listingId, version, photo.id); if (result.ok) setReviews(previous => ({ ...previous, [photo.id]: result.data })); else setError(result.error); }
-        catch { setError("Private photo preparation could not be completed."); }
-      })}>Validate photo {photo.order + 1}</button>
+      <button disabled={!hydrated || busy || !connected || !photo.supported} onClick={() => validatePhoto(photo.id)}>Validate photo {photo.order + 1}</button>
       {connected && reviews[photo.id] ? <p role="status">{Date.parse(reviews[photo.id].expiresAt) > now ? <>Photo verified for local export review: {reviews[photo.id].width} × {reviews[photo.id].height} pixels · {reviews[photo.id].size} bytes. Export not attempted.</> : "Photo review expired. Validate this photo again."} Revalidate after changes or before any future transfer.</p> : null}
       {simulationAvailable ? <button disabled={!hydrated || busy || !connected || !photo.supported} onClick={() => start(async () => {
         setError(""); setSimulation("");

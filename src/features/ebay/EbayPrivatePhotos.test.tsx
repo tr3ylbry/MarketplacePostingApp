@@ -56,3 +56,50 @@ it("clears an earlier review when a repeated explicit check fails", async () => 
   await waitFor(() => expect(button).toBeEnabled()); fireEvent.click(button);
   expect(await screen.findByRole("alert")).toHaveTextContent("Photo changed"); expect(screen.queryByText(/Photo verified for local export review/)).not.toBeInTheDocument();
 });
+
+it("withdraws only the selected photo's stale result while a recheck is pending", async () => {
+  const data = { width: 500, height: 600, size: 1200, expiresAt: "2099-01-01T00:00:00.000Z" };
+  let finish!: () => void;
+  const recheck = new Promise(resolve => {
+    finish = () => resolve({ ok: false, error: "Photo changed. Reload." });
+  });
+  prepare.mockResolvedValueOnce({ ok: true, data })
+    .mockResolvedValueOnce({ ok: true, data: { ...data, width: 800 } })
+    .mockReturnValueOnce(recheck);
+  render(<EbayPrivatePhotos {...props} photos={[...props.photos, {
+    id: "second", name: "rear.png", supported: true, order: 1,
+  }]} />);
+  const first = screen.getByRole("button", { name: "Validate photo 1" });
+  const second = screen.getByRole("button", { name: "Validate photo 2" });
+  await act(async () => fireEvent.click(first));
+  await act(async () => fireEvent.click(second));
+  expect(screen.getByText(/500 × 600/)).toBeVisible();
+  fireEvent.click(first);
+  try {
+    expect(first).toBeDisabled();
+    expect(screen.getByText(/Validating private photo/)).toBeVisible();
+    expect(screen.queryByText(/500 × 600/)).not.toBeInTheDocument();
+    expect(screen.getByText(/800 × 600/)).toBeVisible();
+  } finally {
+    await act(async () => { finish(); await recheck; });
+  }
+  expect(screen.getByRole("alert")).toHaveTextContent("Photo changed");
+  expect(screen.queryByText(/500 × 600/)).not.toBeInTheDocument();
+  expect(screen.getByText(/800 × 600/)).toBeVisible();
+  expect(prepare).toHaveBeenCalledTimes(3);
+  expect(screen.getByRole("button", { name: "Upload to eBay — unavailable" })).toBeDisabled();
+});
+
+it("does not present a review that expired before its response arrived", async () => {
+  vi.useFakeTimers();
+  const expiresAt = new Date(Date.now() + 1000).toISOString();
+  prepare.mockImplementationOnce(async () => {
+    vi.advanceTimersByTime(1001);
+    return { ok: true, data: { width: 500, height: 600, size: 1200, expiresAt } };
+  });
+  render(<EbayPrivatePhotos {...props} />);
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Validate photo 1" })));
+  expect(screen.getByRole("status")).toHaveTextContent("Photo review expired");
+  expect(screen.queryByText(/Photo verified/)).not.toBeInTheDocument();
+  expect(prepare).toHaveBeenCalledTimes(1);
+});
