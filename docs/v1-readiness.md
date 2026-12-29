@@ -6,7 +6,8 @@
 
 | Local task | What the seller can rely on |
 | --- | --- |
-| Manage inventory | Create, edit, filter and reopen saved items on desktop or mobile. Resolve conflicting edits before saving. |
+| Manage inventory | Search by title, combine status and destination filters, or sort the matching items by price or date. Resolve conflicting edits before saving. |
+| Sell another similar item | Open a saved listing and choose **Sell a similar item**. Check the copied text, product details and destinations. Enter a fresh price and save a new local draft. No photos, costs, contact fields, posting notes or marketplace identities are copied. Check free text yourself for item-specific or personal details. |
 | Prepare a handoff | Choose destinations, review warnings, copy listing text and download organized photo bundles. Check the original files for personal details before sharing. |
 | Track a sale | Record manual posting notes separately for each site. After a sale, check each site before clearing its note. |
 | Prepare eBay | Inspect the saved local draft and proposed US offer fields without sending it. No seller connection is needed for the preview. |
@@ -15,9 +16,17 @@
 
 Existing connected features, including explicit Reverb draft actions and eBay readiness checks, are outside the offline demo. Use only generated data for a presentation. The full application needs its configured services. The standalone sample does not.
 
+## Seller checks
+
+- The inventory total adds active and draft asking prices across the matching results, including later pages. It excludes sold and archived items. This is neither revenue nor profit.
+- **Show photos** requests private originals on demand. Move a photo directly to the cover or adjust its order one step at a time. Inspect the order after another tab edits the gallery. Stopping an upload leaves completed files in place. Check the gallery before resending an uncertain file.
+- Review **Posting progress**, **Photos & downloads** and **Review & copy** from the saved item. An absent category may show a suggestion. Check it on the site before using it. The local [eBay title](https://developer.ebay.com/api-docs/user-guides/static/trading-user-guide/listing-title.html) is limited to 80 characters. The app conservatively counts UTF-16 units and shortens at a grapheme boundary where supported. Check [eBay photo guidance](https://www.ebay.com/help/selling/listings/creating-managing-listings/x?id=4148) and [OfferUp photo guidance](https://help.offerup.com/hc/en-us/articles/360031987592-Post-an-item-to-sell) before posting. Folder limits are local preparation rules. Requirements can change.
+- **Review ads after sale or archive** finds manual posting notes on closed items even after a destination is deselected. Verify the ad on the site before clearing the reminder.
+- Save before closing the browser. A navigation warning cannot protect against a device shutting down. If a new save is unconfirmed, check inventory before trying again. There is no background autosave or automatic retry.
+
 ## Release evidence
 
-The product baseline is [development merge e85ceae](https://github.com/tr3ylbry/MarketplacePostingApp/commit/e85ceaef1efdee63a1dc29997edc0f5257f8e563). Its [post-merge validation](https://github.com/tr3ylbry/MarketplacePostingApp/actions/runs/51576954749) passed lint, type checking, build, 3,292 unit and component tests, 1,210 database tests and 29 Chromium workflows. Those results cover isolated services and simulated providers. They do not certify a hosted environment or a live account.
+The earlier product baseline was [development merge e85ceae](https://github.com/tr3ylbry/MarketplacePostingApp/commit/e85ceaef1efdee63a1dc29997edc0f5257f8e563). Its [post-merge validation](https://github.com/tr3ylbry/MarketplacePostingApp/actions/runs/51576954749) passed lint, type checking, build, 3,292 unit and component tests, 1,210 database tests and 29 Chromium workflows. Those results cover isolated services and simulated providers. They do not certify a hosted environment or a live account.
 
 For a presentation, open the [offline sample](private-preview.md) or show the [illustrated app walkthrough](demo/README.md). For a local installation, follow the [setup guide](../README.md) and [recovery procedure](release-operations.md). No deployment is part of this release.
 

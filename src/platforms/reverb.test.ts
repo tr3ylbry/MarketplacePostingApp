@@ -52,12 +52,12 @@ describe("reverbMapper", () => {
       "Description",
       "Link to a YouTube Video",
       "Listing Price",
-      "What You Paid for the Item",
       "Shipping Rate",
     ]);
+    expect(JSON.stringify(formatted)).not.toMatch(/purchasePrice|850\.00|What You Paid/);
     expect(formatted.photoSets[0].imageNames).toEqual(["front.jpg"]);
     expect(formatted.notes).toContain(
-      "Category values are scaffolded suggestions from the listing copy.",
+      "Confirm the category and subcategories on Reverb before posting.",
     );
   });
 });

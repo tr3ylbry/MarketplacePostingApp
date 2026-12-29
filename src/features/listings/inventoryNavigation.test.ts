@@ -65,3 +65,11 @@ it("round-trips a selected destination with other filters and rejects repeated o
     expect(inventoryQuerySchema.safeParse({ destination }).success).toBe(false);
   }
 });
+
+it("keeps the order on every page and refuses arbitrary or ambiguous sort keys", () => {
+  const params = { q: "amp", sort: "price-low", page: "3", destination: "closed-notes" };
+  expect(readInventoryLocation(params)).toMatchObject({ sort: "price-low", page: 3, destination: "closed-notes" });
+  expect(isCanonicalInventoryLocation(params, "amp", 3, undefined, "closed-notes", "price-low")).toBe(true);
+  expect(inventoryHref("amp", 3, undefined, "closed-notes", "price-low")).toBe("/listings?q=amp&destination=closed-notes&sort=price-low&page=3");
+  for (const sort of ["owner", "price", ["updated", "oldest"]]) expect(readInventoryLocation({ sort }).error).toMatch(/sort/);
+});

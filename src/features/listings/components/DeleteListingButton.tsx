@@ -17,7 +17,7 @@ export function DeleteListingButton({ id, version, stayOnPage = false }: { id: s
       if (!result.ok) { setError(result.error); return; }
       if (!stayOnPage) router.push("/listings");
       router.refresh();
-    } catch { setError("Could not delete the listing. Try again."); }
+    } catch { setError("Deletion unconfirmed. Check inventory before trying again."); }
     finally { setPending(false); }
   }
   return <><button className="danger-button" type="button" disabled={pending} onClick={remove}>{pending ? "Deleting…" : "Delete"}</button>{error ? <p role="alert">{error}</p> : null}</>;

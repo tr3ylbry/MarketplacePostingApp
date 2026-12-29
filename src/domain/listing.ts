@@ -70,7 +70,10 @@ export function updateListing(listing: Listing, input: CreateListingInput): List
     ...listing, ...listingInputSchema.parse(input), updatedAt: new Date().toISOString(),
   });
 }
-export function getListingAgeLabel(createdAt: string): string {
-  const hours = Math.max(1, Math.floor((Date.now() - new Date(createdAt).getTime()) / 3_600_000));
+export function getListingAgeLabel(createdAt: string, now = Date.now()): string {
+  const minutes = Math.floor((now - new Date(createdAt).getTime()) / 60_000);
+  if (minutes < 1) return "Just now";
+  if (minutes < 60) return String(minutes) + "m ago";
+  const hours = Math.floor(minutes / 60);
   return hours < 24 ? `${hours}h ago` : `${Math.floor(hours / 24)}d ago`;
 }

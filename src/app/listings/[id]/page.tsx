@@ -16,7 +16,18 @@ export default async function ListingPage({ params }: { params: Promise<{ id: st
   const listing = await listingService().getListing(user.id, id);
   if (!listing) notFound();
   return <section className="panel-stack">
-    <div className="panel"><h2>{listing.title}</h2><Link className="secondary-button" href={`/listings/${encodeURIComponent(id)}/edit`}>Edit listing</Link>{" "}<DeleteListingButton id={id} version={listing.updatedAt} />
+    <div className="panel listing-overview">
+      <div className="overview-title">
+        <h2>{listing.title}</h2>
+        <Link className="primary-button" href={`/listings/${encodeURIComponent(id)}/edit`}>Edit listing</Link>
+        <Link className="secondary-button" prefetch={false} href={`/listings/${encodeURIComponent(id)}/similar`}>Sell a similar item</Link>
+        <DeleteListingButton id={id} version={listing.updatedAt} />
+      </div>
+      <nav aria-label="Listing sections">
+        <a href="#marketplace-progress">Posting progress</a>
+        <a href="#listing-photos">Photos &amp; downloads</a>
+        {listing.selectedPlatforms.length > 0 && <a href="#manual-preview">Review &amp; copy</a>}
+      </nav>
       <LocalStatus key={listing.updatedAt} id={listing.id} status={listing.status} version={listing.updatedAt} />
     </div>
     <MarketplaceProgress listing={listing} reverb={await reverbDraftSnapshot(user.id, listing)} />

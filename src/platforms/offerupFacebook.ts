@@ -9,13 +9,21 @@ const FACEBOOK_TARGET = photoTargets.find(
   (target) => target.key === "facebook-marketplace",
 )!;
 
+function destinationLabel(listing: Listing) {
+  const offerup = listing.selectedPlatforms.includes("offerup");
+  const facebook = listing.selectedPlatforms.includes("facebook-marketplace");
+  if (offerup && !facebook) return OFFERUP_TARGET.label;
+  if (facebook && !offerup) return FACEBOOK_TARGET.label;
+  return "OfferUp / Facebook Marketplace";
+}
+
 export const offerupFacebookMapper: MarketplaceMapper = {
   key: "offerup-facebook",
   label: "OfferUp / Facebook Marketplace",
   sites: ["offerup", "facebook-marketplace"],
   validate(listing: Listing) {
     const notes: string[] = [];
-    const platformLabel = "OfferUp / Facebook Marketplace";
+    const platformLabel = destinationLabel(listing);
     if (!listing.title) {
       notes.push(`Title is required for ${platformLabel}.`);
     }
@@ -38,13 +46,7 @@ export const offerupFacebookMapper: MarketplaceMapper = {
     const suggestedCategories = getSuggestedCategories(listing);
     const usesOfferUp = listing.selectedPlatforms.includes("offerup");
     const usesFacebook = listing.selectedPlatforms.includes("facebook-marketplace");
-    const platformLabel =
-      usesOfferUp && usesFacebook
-        ? "OfferUp / Facebook Marketplace"
-        : usesOfferUp
-          ? "OfferUp"
-          : "Facebook Marketplace";
-
+    const platformLabel = destinationLabel(listing);
 
     return {
       platform: platformLabel,
@@ -124,7 +126,10 @@ export const offerupFacebookMapper: MarketplaceMapper = {
             ]
           : []),
       ],
-      notes: [ "Category values are scaffolded suggestions from the listing copy."],
+      notes: [
+        "Check the category on each selected site before posting.",
+        ...(usesOfferUp && !listing.images.length ? ["Add at least one photo before posting on OfferUp."] : []),
+      ],
     };
   },
 };

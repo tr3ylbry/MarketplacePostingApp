@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { PlatformPreview } from "./PlatformPreview";
 import { listingFixture } from "../../../test/fixtures";
@@ -54,4 +54,39 @@ it("jumps directly to a manual preview with its own missing fields and shared-si
   expect(screen.getByRole("button", { name: "Facebook Marketplace" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.queryByText(/Zip code is required/)).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "OfferUp" })).toBeNull();
+});
+
+it("shows one destination link and no redundant navigation when only one site is selected", () => {
+  render(<PlatformPreview listing={listingFixture({ selectedPlatforms: ["ebay"] })} />);
+  expect(screen.getAllByRole("link", { name: "eBay" })).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "Next marketplace preview" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Previous marketplace preview" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Copy Category" })).toBeNull();
+  expect(screen.getByText("Suggested: Guitars")).toBeVisible();
+});
+
+it.each(["success", "failure"])("ignores a late copy %s after switching destinations", async result => {
+  const user = userEvent.setup();
+  let finish!: () => void;
+  vi.spyOn(navigator.clipboard, "writeText").mockImplementationOnce(() => new Promise<void>((resolve, reject) => {
+    finish = result === "success" ? resolve : () => reject(new Error("rejected"));
+  }));
+  render(<PlatformPreview listing={listingFixture()} />);
+  await user.click(screen.getByRole("button", { name: "Copy Item Title" }));
+  await user.click(screen.getByRole("button", { name: "Next marketplace preview" }));
+  await act(async () => finish());
+  expect(screen.queryByText("Preview text copied.")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("keeps seller cost private and offers copy for the exact description text and zero shipping", async () => {
+  const user = userEvent.setup();
+  const listing = listingFixture({ acquisitionCost: { currency: "USD", amount: 39.21 },
+    description: "Okay shape. Read details.\n\nIncludes padded bag.", selectedPlatforms: ["reverb"] });
+  render(<PlatformPreview listing={listing} />);
+  expect(screen.queryByText(/39\.21|what you paid/i)).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Copy Description" }));
+  expect(await navigator.clipboard.readText()).toBe(listing.description);
+  await user.click(screen.getByRole("button", { name: "Copy Shipping Rate" }));
+  expect(await navigator.clipboard.readText()).toBe("0.00");
 });

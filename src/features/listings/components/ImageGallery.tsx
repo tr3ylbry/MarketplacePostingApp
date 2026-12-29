@@ -3,24 +3,25 @@ import type { PhotoBundlePlan } from "../photoBundle";
 import Image from "next/image";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Listing } from "../../../domain/listing";
-import { imageName, MAX_IMAGE_BYTES, MAX_IMAGE_COUNT } from "../../../domain/listingImage";
-import { prepareImageAction, finalizeImageAction, removeImageAction, reorderImagesAction } from "../../../app/listings/imageActions";
-import { convertImageForUpload } from "../photoUploadProcessing";
+import { imageName, MAX_IMAGE_COUNT, type ListingImage } from "../../../domain/listingImage";
+import { removeImageAction, reorderImagesAction } from "../../../app/listings/imageActions";
+import { PhotoError } from "../photoError";
+import { uploadPhotos } from "../photoBatch";
+import "./photo.css";
 
 export function imageReadPath(listingId: string, imageId: string) {
   return `/api/listings/${encodeURIComponent(listingId)}/images/${encodeURIComponent(imageId)}`;
 }
-function uploadFile(url: string, file: File, onProgress: (percent: number) => void) {
-  return new Promise<void>((resolve, reject) => {
-    const request = new XMLHttpRequest();
-    request.open("PUT", url);
-    request.timeout = 120000;
-    request.setRequestHeader("Content-Type", file.type);
-    request.upload.onprogress = event => { if (event.lengthComputable) onProgress(Math.round(event.loaded / event.total * 100)); };
-    request.onerror = request.ontimeout = () => reject(new Error("Upload interrupted. Try again; unfinished uploads expire after five minutes."));
-    request.onload = () => request.status >= 200 && request.status < 300 ? resolve() : reject(new Error("Upload rejected. Check the file and try again."));
-    request.send(file);
-  });
+function PrivatePhoto({ image, label }: { image: ListingImage; label: string }) {
+  const [failed, setFailed] = useState(false);
+  const [version, setVersion] = useState(0);
+  return <>
+    <Image unoptimized width={180} height={180} referrerPolicy="no-referrer"
+      src={imageReadPath(image.listingId, image.id) + "?v=" + version}
+      alt={image.altText || imageName(image)} onError={() => setFailed(true)} />
+    {failed && <button className="secondary-button" type="button" aria-label={"Retry " + label}
+      onClick={() => { setFailed(false); setVersion(previous => previous + 1); }}>Retry image</button>}
+  </>;
 }
 
 export function ImageGallery({ listing, onChange, onChanging, disabled = false }: { listing: Listing; onChange?: (listing: Listing) => void; onChanging?: (busy: boolean) => void; disabled?: boolean }) {
@@ -30,8 +31,9 @@ export function ImageGallery({ listing, onChange, onChanging, disabled = false }
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [failedReads, setFailedReads] = useState<string[]>([]);
-  const [readVersion, setReadVersion] = useState(0);
+  const changeOperation = useRef<AbortController | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const uploadInput = useRef<HTMLInputElement>(null);
   const photoItems = useRef(new Map<string, HTMLLIElement>());
   const focusAfterChange = useRef<{ id: string | null } | null>(null);
@@ -48,6 +50,7 @@ export function ImageGallery({ listing, onChange, onChanging, disabled = false }
     const cleanups = downloadCleanups.current;
     return () => {
       mounted.current = false;
+      changeOperation.current?.abort();
       bundleOperation.current?.controller.abort();
       for (const cleanup of cleanups) cleanup();
     };
@@ -63,59 +66,68 @@ export function ImageGallery({ listing, onChange, onChanging, disabled = false }
     focusAfterChange.current = null;
   }, [busy, listing.images]);
   const images = [...listing.images].sort((a, b) => a.order - b.order);
-  const hasFiles = images.some(image => image.source.kind === "vercel-blob");
-  async function run(operation: () => Promise<string>) {
+  const names = images.map(imageName);
+  function label(index: number) {
+    const name = names[index];
+    return names.indexOf(name) === names.lastIndexOf(name) ? name : name + " (photo " + (index + 1) + ")";
+  }
+  const cover = images.find(image => image.source.kind === "vercel-blob");
+  async function run(operation: (signal: AbortSignal) => Promise<string>, isUpload = false) {
+    if (!ready || disabled || !onChange || changeOperation.current || bundleOperation.current) return;
+    const controller = new AbortController();
+    changeOperation.current = controller;
     onChanging?.(true);
+    setUploading(isUpload);
     setBusy(true); setError(null); setStatus("");
-    try { setStatus(await operation()); }
-    catch (error) { setStatus(""); setError(error instanceof Error ? error.message : "Image operation failed. Try again."); }
-    finally { setBusy(false); onChanging?.(false); }
-  }
-  async function upload(files: File[]) {
-    await run(async () => {
-      if (images.length + files.length > MAX_IMAGE_COUNT) throw new Error(`Choose no more than ${MAX_IMAGE_COUNT - images.length} additional images.`);
-      for (const original of files) {
-        // Bound conversion input as well as the final upload to limit browser memory.
-        if (original.size > MAX_IMAGE_BYTES) throw new Error("Each image must be 10 MiB or smaller.");
-        setStatus(`Preparing ${original.name}…`);
-        const file = await convertImageForUpload(original);
-        const prepared = await prepareImageAction(listing.id, { filename: file.name, contentType: file.type, size: file.size });
-        if (!prepared.ok) throw new Error(prepared.error);
-        await uploadFile(prepared.data.url, file, percent => setStatus(`Uploading ${file.name}: ${percent}%`));
-        setStatus(`Saving ${file.name}…`);
-        // Retry once after a lost response with the same image ID, not another slot.
-        const finalize = () => finalizeImageAction(listing.id, prepared.data.imageId);
-        const finalized = await finalize().catch(() => finalize());
-        if (!finalized.ok) throw new Error(finalized.error);
-        onChange?.(finalized.data);
+    try {
+      const message = await operation(controller.signal);
+      if (mounted.current) setStatus(message);
+    } catch (error) {
+      if (!mounted.current) return;
+      setStatus("");
+      setError(error instanceof PhotoError ? error.message : "Could not confirm the photo change. Reload to check before trying again.");
+    } finally {
+      changeOperation.current = null;
+      if (mounted.current) {
+        if (isUpload) focusAfterChange.current = { id: null };
+        setUploading(false); setBusy(false); onChanging?.(false);
       }
-      return `${files.length} photo${files.length === 1 ? "" : "s"} saved privately.`;
+    }
+  }
+  function upload(files: File[]) {
+    if (!files.length || !onChange) return;
+    void run(signal => uploadPhotos(listing, files, signal, text => {
+      if (mounted.current) setStatus(text);
+    }, next => { if (mounted.current) onChange(next); }), true);
+  }
+  async function move(index: number, target: number) {
+    await run(async () => {
+      const previous = images.map(image => image.id);
+      const ids = [...previous];
+      const [moved] = ids.splice(index, 1);
+      ids.splice(target, 0, moved);
+      const result = await reorderImagesAction(listing.id, ids, previous);
+      if (!result.ok) throw new PhotoError(result.error);
+      if (mounted.current) onChange?.(result.data);
+      focusAfterChange.current = { id: moved };
+      return `Moved ${imageName(images[index])} to position ${target + 1} of ${images.length}.`;
     });
   }
-  async function move(index: number, offset: number) {
+  async function remove(index: number) {
+    const image = images[index];
+    if (!window.confirm("Remove photo " + (index + 1) + " (" + imageName(image) + ") from this listing? This cannot be undone.")) return;
     await run(async () => {
-      const ids = images.map(image => image.id);
-      [ids[index], ids[index + offset]] = [ids[index + offset], ids[index]];
-      const result = await reorderImagesAction(listing.id, ids);
-      if (!result.ok) throw new Error(result.error);
-      onChange?.(result.data);
-      focusAfterChange.current = { id: images[index].id };
-      return `Moved ${imageName(images[index])} to position ${index + offset + 1} of ${images.length}.`;
-    });
-  }
-  async function remove(id: string) {
-    await run(async () => {
-      const result = await removeImageAction(listing.id, id);
-      if (!result.ok) throw new Error(result.error);
-      onChange?.(result.data);
-      const index = images.findIndex(image => image.id === id);
-      focusAfterChange.current = { id: images[index + 1]?.id ?? images[index - 1]?.id ?? null };
+      const result = await removeImageAction(listing.id, image.id);
+      if (!result.ok) throw new PhotoError(result.error);
+      if (mounted.current) onChange?.(result.data);
+      const remaining = result.data.images;
+      focusAfterChange.current = { id: remaining[Math.min(index, remaining.length - 1)]?.id ?? null };
       return "Photo removed from this local listing.";
     });
   }
   async function bundle(button: HTMLButtonElement, partIndex?: number) {
     // A synchronous ref guard also covers clicks before React commits disabled controls.
-    if (bundleOperation.current || busy || disabled) return;
+    if (bundleOperation.current || changeOperation.current || busy || disabled) return;
     const operation = { controller: new AbortController(), timedOut: false };
     bundleOperation.current = operation;
     bundleButton.current = button;
@@ -137,7 +149,7 @@ export function ImageGallery({ listing, onChange, onChanging, disabled = false }
         return;
       }
       const plan = plans[partIndex ?? 0];
-      if (!plan) throw new Error("The listing changed. Plan the bundle again.");
+      if (!plan) throw new PhotoError("The listing changed. Plan the bundle again.");
       deadline = setTimeout(() => { operation.timedOut = true; operation.controller.abort(); }, BUNDLE_TIMEOUT_MS);
       const zip = await buildListingPhotoBundle(plan,
         (photo, signal) => readBundlePhoto(imageReadPath(listing.id, photo.id), photo.size, signal),
@@ -150,7 +162,7 @@ export function ImageGallery({ listing, onChange, onChanging, disabled = false }
       if (current()) {
         setStatus(signal.aborted && !operation.timedOut ? "Photo bundle cancelled." : "");
         if (operation.timedOut) setError("Photo bundle timed out. Check your connection and try again with fewer photos.");
-        else if (!signal.aborted) setError(error instanceof Error ? error.message : "Photo bundle failed. Try again.");
+        else if (!signal.aborted) setError(error instanceof PhotoError ? error.message : "Photo bundle failed. Try again.");
       }
     } finally {
       clearTimeout(deadline);
@@ -159,14 +171,43 @@ export function ImageGallery({ listing, onChange, onChanging, disabled = false }
     }
   }
   return <section className="panel" id="listing-photos" aria-label="Listing photos" aria-busy={busy}>
-    <h3>Photos</h3>
-    <p>Private, saved images · JPEG, PNG, WebP · 10 MiB each · up to 40. HEIC/HEIF converts to JPEG before upload.</p>
-    <fieldset disabled={!ready || disabled || busy} style={{ border: 0, padding: 0, minWidth: 0 }}>
-      {onChange ? <label>Upload photos<input ref={uploadInput} type="file" accept="image/jpeg,image/png,image/webp,.heic,.heif" multiple onChange={event => { const files = Array.from(event.target.files ?? []); event.target.value = ""; if (files.length) void upload(files); }} /></label> : null}
-      {!images.length ? <p>No photos yet. {onChange ? "Upload a file to save a private photo." : "Edit this listing to add photos."}</p> : null}
-      {hasFiles && !listing.selectedPlatforms.length &&
+    <div className="photo-heading">
+      <h3>Photos</h3>
+      <span>{images.length} of {MAX_IMAGE_COUNT} slots used</span>
+    </div>
+    {uploading ? <button type="button" className="secondary-button" onClick={() => {
+      changeOperation.current?.abort();
+      setStatus("Stopping uploads. A save already in progress can still finish.");
+    }}>Stop uploads</button> : null}
+    {bundling ? <button type="button" className="secondary-button" onClick={() => bundleOperation.current?.controller.abort()}>Cancel photo bundle</button> : null}
+    <p role="status">{status}</p>
+    {error ? <p role="alert">{error}</p> : null}
+    <fieldset disabled={!ready || disabled || busy}>
+      {onChange && <label className="photo-drop" data-dragging={dragging}
+        onDragOver={event => {
+          event.preventDefault();
+          if (!busy && !disabled && event.dataTransfer.types.includes("Files")) setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={event => {
+          event.preventDefault();
+          setDragging(false);
+          upload(Array.from(event.dataTransfer.files));
+        }}>
+        <strong>Upload photos</strong>
+        <span>Choose files or drop them here. Photos save privately as you add them.</span>
+        <input ref={uploadInput} type="file" aria-label="Upload photos" aria-describedby="photo-input-limits"
+          accept="image/jpeg,image/png,image/webp,.heic,.heif" multiple onChange={event => {
+            const files = Array.from(event.target.files ?? []);
+            event.target.value = "";
+            upload(files);
+          }} />
+        <span id="photo-input-limits">JPEG, PNG or WebP · 10 MiB each. HEIC/HEIF converts to JPEG.</span>
+      </label>}
+      {!images.length && <p>No photos yet.{!onChange && " Edit this listing to add photos."}</p>}
+      {cover && !listing.selectedPlatforms.length &&
         <p>Select a marketplace in the editor and save to download a photo bundle.</p>}
-      {hasFiles && listing.selectedPlatforms.length > 0 ? <>
+      {cover && listing.selectedPlatforms.length > 0 ? <>
         <button className="secondary-button" type="button" onClick={event => bundle(event.currentTarget)} aria-describedby="photo-bundle-limits">Download Photo Bundle</button>
         {parts.length > 0 && <div className="bundle-parts">
           <p>Download each part separately. Extract all parts into the same folder to keep the original photo order.</p>
@@ -177,23 +218,21 @@ export function ImageGallery({ listing, onChange, onChanging, disabled = false }
         </div>}
         <p id="photo-bundle-limits">Uses the last saved marketplace selection. Files may contain location or camera metadata. Check them before sharing. Bundle limits: 32 MiB of needed photos and 64 MiB ZIP. Marketplace folders may repeat photos.</p>
       </> : null}
-      <ol className="photo-grid" style={{ listStyle: "none", padding: 0 }}>
+      {images.length > 0 && <ol className="photo-grid" data-editable={!!onChange}>
         {images.map((image, index) => <li key={image.id} data-image-id={image.id} tabIndex={-1} aria-label={`Photo ${index + 1}: ${imageName(image)}`} ref={element => { if (element) photoItems.current.set(image.id, element); else photoItems.current.delete(image.id); }}>
-          {image.source.kind === "vercel-blob" ? <>
-            <Image unoptimized width={180} height={180} referrerPolicy="no-referrer" src={`${imageReadPath(listing.id, image.id)}?v=${readVersion}`} alt={image.altText ?? imageName(image)} onError={() => setFailedReads(current => current.includes(image.id) ? current : [...current, image.id])} />
-            {failedReads.includes(image.id) ? <button type="button" aria-label={`Retry ${imageName(image)}`} onClick={() => { setFailedReads([]); setReadVersion(value => value + 1); }}>Retry image</button> : null}
-          </> : <p>Legacy filename only — bytes unavailable. Upload the original file, then remove this entry.</p>}
+          {image.source.kind === "vercel-blob" ? <PrivatePhoto image={image} label={label(index)} /> :
+            <p>Filename only. Upload the original file, then remove this entry.</p>}
           <p>{index + 1}. {imageName(image)}</p>
-          {onChange ? <div>
-            <button type="button" disabled={index === 0} aria-label={`Move ${imageName(image)} earlier`} onClick={() => move(index, -1)}>Earlier</button>{" "}
-            <button type="button" disabled={index === images.length - 1} aria-label={`Move ${imageName(image)} later`} onClick={() => move(index, 1)}>Later</button>{" "}
-            <button type="button" aria-label={`Remove ${imageName(image)}`} onClick={() => remove(image.id)}>Remove</button>
-          </div> : null}
+          {image === cover && <span className="photo-cover">Cover</span>}
+          {onChange && <div className="photo-tools">
+            {image.source.kind === "vercel-blob" && image !== cover &&
+              <button type="button" className="photo-make-cover" aria-label={`Make ${label(index)} cover`} onClick={() => move(index, 0)}>Make cover</button>}
+            <button type="button" disabled={index === 0} aria-label={`Move ${label(index)} earlier`} onClick={() => move(index, index - 1)}>Earlier</button>
+            <button type="button" disabled={index === images.length - 1} aria-label={`Move ${label(index)} later`} onClick={() => move(index, index + 1)}>Later</button>
+            <button type="button" className="photo-remove" aria-label={`Remove ${label(index)}`} onClick={() => remove(index)}>Remove</button>
+          </div>}
         </li>)}
-      </ol>
+      </ol>}
     </fieldset>
-    {bundling ? <button type="button" className="secondary-button" onClick={() => bundleOperation.current?.controller.abort()}>Cancel photo bundle</button> : null}
-    <p role="status">{status}</p>
-    {error ? <p role="alert">{error}</p> : null}
   </section>;
 }

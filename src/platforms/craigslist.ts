@@ -57,7 +57,6 @@ export const craigslistMapper: MarketplaceMapper = {
   createDraft(listing: Listing) {
     const suggestedCategories = getSuggestedCategories(listing);
 
-
     return {
       platform: "Craigslist",
       fields: [
@@ -113,7 +112,7 @@ export const craigslistMapper: MarketplaceMapper = {
           imageNames: imageNames(listing.images).slice(0, CRAIGSLIST_TARGET.limit),
         },
       ],
-      notes: [ "Category is currently a scaffolded suggestion from the listing copy."],
+      notes: ["Review the category and any contact or address details before sharing."],
     };
   },
 };

@@ -43,50 +43,36 @@ export function invalidOptionalAmount(value: string) {
   return value.trim() !== "" && !Number.isFinite(parseListingAmount(value));
 }
 
-function hasPlatform(input: CreateListingInput, platform: PlatformSiteKey) {
-  return input.selectedPlatforms.includes(platform);
-}
+type Field = keyof CreateListingInput;
+type Issue = { field: Field; message: string };
 
-export function validateListingInput(input: CreateListingInput): string[] {
-  const errors: string[] = [];
-  const usesReverb = hasPlatform(input, "reverb");
-  const usesCraigslist = hasPlatform(input, "craigslist");
-  const textFields: Array<[label: string, value: string]> = [
-    ["Brand / Make", input.brand],
-    ["Model", input.model],
-    ["Type", input.type],
-    ["Year", input.year],
-    ["Finish", input.finish],
-    ["Manufacturer country", input.manufacturerCountry],
-    ["Title", input.title],
-    ["Condition", input.condition],
-    ["YouTube link", input.youtubeLink],
-    ["City", input.craigslistCity],
-    ["Zip code", input.craigslistZipCode],
-    ["Size / dimensions", input.craigslistSizeDimensions],
-    ["Phone number", input.craigslistPhoneNumber],
-    ["Contact name", input.craigslistContactName],
-    ["Street", input.craigslistStreet],
-    ["Cross street", input.craigslistCrossStreet],
-  ];
+// The 35-character limit is for short attributes. A listing title and a full
+// video link can be considerably longer. Marketplace limits apply in preview.
+const shortFields = [
+  ["brand", "Brand / Make"], ["model", "Model"], ["type", "Type"],
+  ["year", "Year"], ["finish", "Finish"], ["manufacturerCountry", "Manufacturer country"],
+  ["condition", "Condition"], ["craigslistCity", "City"], ["craigslistZipCode", "Zip code"],
+  ["craigslistSizeDimensions", "Size / dimensions"], ["craigslistPhoneNumber", "Phone number"],
+  ["craigslistContactName", "Contact name"], ["craigslistStreet", "Street"],
+  ["craigslistCrossStreet", "Cross street"],
+] as const;
+
+export function listingInputIssues(input: CreateListingInput, saved?: CreateListingInput) {
+  const errors: Issue[] = [];
+  const report = (field: Field, message: string) => errors.push({ field, message });
+  const usesReverb = input.selectedPlatforms.includes("reverb");
 
   if (input.selectedPlatforms.length === 0) {
-    errors.push("Select at least one marketplace.");
+    report("selectedPlatforms", "Select at least one marketplace.");
   }
-
-  if (input.title.trim().length < 4) {
-    errors.push("Title must be at least 4 characters.");
-  }
-
-  if (input.description.trim().length < 20) {
-    errors.push("Description must be at least 20 characters.");
-  }
+  if (input.title.trim().length < 4) report("title", "Title must be at least 4 characters.");
+  if (input.description.trim().length < 20) report("description", "Description must be at least 20 characters.");
 
   const price = parseListingAmount(input.price);
   if (!Number.isFinite(price) && String(input.price).trim()) {
-    errors.push("Price must be a USD amount with at most two decimal places.");
+    report("price", "Price must be a USD amount with at most two decimal places.");
   } else if (!(price > 0)) {
-    errors.push("Price must be greater than 0.");
+    report("price", "Price must be greater than 0.");
   }
 
   if (usesReverb) {
@@ -94,43 +80,38 @@ export function validateListingInput(input: CreateListingInput): string[] {
       brand: input.brand, model: input.model,
       shippingRate: input.shippingRate.trim() ? { amount: parseListingAmount(input.shippingRate), currency: "USD" } : undefined,
     });
-    // Preserve V1 save rules; full readiness (including category) is shown in preview.
+    // Full readiness, including category, is shown in preview.
     for (const field of ["model", "brand", "shippingRate"] as const) {
       if (field === "shippingRate" && input.shippingRate.trim()) continue;
-      if (required[field]) errors.push(required[field]);
+      if (required[field]) report(field, required[field]);
     }
   }
-  for (const [label, value] of [["What You Paid", input.purchasePrice], ["Shipping rate", input.shippingRate]]) {
-    if (invalidOptionalAmount(value)) {
-      errors.push(`${label} must be a non-negative USD amount with at most two decimal places.${usesReverb ? "" : " Select Reverb to correct it."}`);
-    }
-  }
-
-  if (usesCraigslist && input.craigslistCity.trim().length === 0) {
-    errors.push("City (Craigslist) is required.");
-  }
-
-  if (usesCraigslist && input.craigslistZipCode.trim().length === 0) {
-    errors.push("Zip code (Craigslist) is required.");
-  }
-
-  if (usesCraigslist && input.craigslistPhoneNumber.trim().length === 0) {
-    errors.push("Phone number (Craigslist) is required.");
-  }
-
-  if (usesCraigslist && input.craigslistContactName.trim().length === 0) {
-    errors.push("Contact name (Craigslist) is required.");
-  }
-
-  if (input.imageNames.length > MAX_IMAGE_COUNT) {
-    errors.push("You can upload up to 40 photos.");
-  }
-
-  for (const [label, value] of textFields) {
-    if (value.trim().length > MAX_TEXT_FIELD_LENGTH) {
-      errors.push(`${label} must be 35 characters or fewer.`);
+  for (const [field, label] of [["purchasePrice", "What You Paid"], ["shippingRate", "Shipping rate"]] as const) {
+    if (invalidOptionalAmount(input[field])) {
+      report(field, `${label} must be a non-negative USD amount with at most two decimal places.${usesReverb ? "" : " Select Reverb to correct it."}`);
     }
   }
 
+  if (input.selectedPlatforms.includes("craigslist")) {
+    for (const [field, label] of [
+      ["craigslistCity", "City"], ["craigslistZipCode", "Zip code"],
+      ["craigslistPhoneNumber", "Phone number"], ["craigslistContactName", "Contact name"],
+    ] as const) {
+      if (!input[field].trim()) report(field, `${label} (Craigslist) is required.`);
+    }
+  }
+  if (input.imageNames.length > MAX_IMAGE_COUNT) report("imageNames", "You can upload up to 40 photos.");
+
+  // Keep imported attributes intact during unrelated edits. Retain the
+  // original limit for new values, without silently truncating typed text.
+  for (const [field, label] of shortFields) {
+    if (input[field] !== saved?.[field] && input[field].trim().length > MAX_TEXT_FIELD_LENGTH) {
+      report(field, `${label} must be 35 characters or fewer.`);
+    }
+  }
   return errors;
+}
+
+export function validateListingInput(input: CreateListingInput): string[] {
+  return listingInputIssues(input).map(issue => issue.message);
 }

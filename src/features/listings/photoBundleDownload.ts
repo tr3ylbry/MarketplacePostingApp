@@ -1,3 +1,4 @@
+import { PhotoError } from "./photoError";
 import { MAX_IMAGE_BYTES } from "../../domain/listingImage";
 import { BUNDLE_CHUNK_BYTES, yieldBundleWork } from "./photoBundle";
 
@@ -5,12 +6,12 @@ export const BUNDLE_TIMEOUT_MS = 120_000;
 export const BUNDLE_URL_LIFETIME_MS = 1_000;
 
 export async function readBundlePhoto(url: string, expectedSize: number, signal: AbortSignal): Promise<ArrayBuffer> {
-  if (!Number.isSafeInteger(expectedSize) || expectedSize <= 0 || expectedSize > MAX_IMAGE_BYTES) throw new Error("Invalid photo size. Reload the listing.");
+  if (!Number.isSafeInteger(expectedSize) || expectedSize <= 0 || expectedSize > MAX_IMAGE_BYTES) throw new PhotoError("Invalid photo size. Reload the listing.");
   signal.throwIfAborted();
   const response = await fetch(url, { signal, cache: "no-store", referrerPolicy: "no-referrer" });
   if (!response.ok || !response.body) {
     void response.body?.cancel().catch(() => {});
-    throw new Error("An image could not be downloaded. Try again.");
+    throw new PhotoError("An image could not be downloaded. Try again.");
   }
   const reader = response.body.getReader();
   const cancel = () => { void reader.cancel().catch(() => {}); };
@@ -26,10 +27,10 @@ export async function readBundlePhoto(url: string, expectedSize: number, signal:
       const { value, done } = await reader.read();
       signal.throwIfAborted();
       if (done) {
-        if (offset !== expectedSize) throw new Error("A photo's size changed. Reload the listing and try again.");
+        if (offset !== expectedSize) throw new PhotoError("A photo's size changed. Reload the listing and try again.");
         return buffer;
       }
-      if (value.byteLength > expectedSize - offset) throw new Error("A photo exceeds its expected size. Reload the listing and try again.");
+      if (value.byteLength > expectedSize - offset) throw new PhotoError("A photo exceeds its expected size. Reload the listing and try again.");
       for (let start = 0; start < value.length;) {
         signal.throwIfAborted();
         const part = value.subarray(start, start + Math.min(BUNDLE_CHUNK_BYTES - workBytes, value.length - start));

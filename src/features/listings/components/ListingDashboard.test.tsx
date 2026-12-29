@@ -66,3 +66,12 @@ it("loads only the requested cover and handles missing private photos", async ()
   fireEvent.click(screen.getByRole("button", { name: "Hide photos" }));
   expect(container.querySelector(".cover")).toBeNull();
 });
+
+it("preserves every cent in a large total and links directly to open follow-up work", () => {
+  render(<ListingDashboard query="" sort="price-high" inventory={page({
+    items: [item], matchingCount: 2, overview: { draft: 2, active: 0, sold: 0, openValue: "100000000000000.01" },
+  })} />);
+  expect(screen.getByText("$100,000,000,000,000.01")).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "Sort by" })).toHaveValue("price-high");
+  expect(screen.getByRole("link", { name: /Review ads/ })).toHaveAttribute("href", "/listings?destination=closed-notes");
+});

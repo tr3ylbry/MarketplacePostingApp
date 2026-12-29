@@ -136,10 +136,14 @@ export class DrizzleImageRepository implements ImageRepository {
     });
   }
 
-  async reorder(owner: string, listingId: string, ids: string[]) {
+  async reorder(owner: string, listingId: string, ids: string[], expectedOrder: string[]) {
     await this.db.transaction(async tx => {
       await lockOwnedListing(tx, owner, listingId);
-      const rows = await tx.select().from(listingImages).where(eq(listingImages.listingId, listingId));
+      // Membership alone misses a reorder committed from another tab.
+      const rows = await tx.select().from(listingImages).where(eq(listingImages.listingId, listingId)).orderBy(asc(listingImages.order));
+      if (expectedOrder.length !== rows.length || rows.some((row, index) => row.id !== expectedOrder[index])) {
+        throw new ImageOperationError("The photo order changed. Save any edits and reload before moving photos.");
+      }
       const indexed = new Map(rows.map(row => [row.id, row]));
       if (ids.length !== rows.length || new Set(ids).size !== ids.length || ids.some(id => !indexed.has(id))) {
         throw new ImageOperationError("Images changed. Reload before reordering.");
