@@ -4,7 +4,7 @@ import { parseListingAmount } from "../../../domain/money";
 import { ListingChanges } from "./ListingChanges";
 import { marketplaceTiles } from "./MarketplacePicker";
 import { toFormInput, type SimilarItem } from "../listingFormMapping";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   type Listing,
   type PlatformSiteKey,
@@ -120,7 +120,8 @@ export function ListingForm({
 
   const preventExit = isDirty || busy || uncertainCreate || !!latest;
   useSignOutGuard(preventExit);
-  useEffect(() => {
+  // Keep the browser warning in sync with the visible save status and navigation guards.
+  useLayoutEffect(() => {
     if (!preventExit) return;
     function warn(event: BeforeUnloadEvent) {
       event.preventDefault();

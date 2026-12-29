@@ -1,3 +1,4 @@
+import { Profiler } from "react";
 import { imagesFromNames } from "../../../domain/listingImage";
 import { createListingAction } from "../../../app/listings/actions";
 import { removeImageAction } from "../../../app/listings/imageActions";
@@ -300,6 +301,29 @@ it.each(["lost response", "unconfirmed result"])("retains a draft and blocks a d
   expect(save).toBeEnabled();
   expect(create).toHaveBeenCalledTimes(1);
   expect(replace).not.toHaveBeenCalled();
+});
+
+it("protects pending edits and clears the unload warning on the first saved frame", async () => {
+  const listing = listingFixture();
+  let finish!: () => void;
+  update.mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ ok: true, data: { ...listing, title: "New guitar" } });
+  }));
+  const leave = () => window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  const cleanExits: boolean[] = [];
+  // Observe the commit itself. A later query can miss a stale listener after paint.
+  render(<Profiler id="editor" onRender={() => {
+    if (screen.queryByText("Saved!")) cleanExits.push(leave());
+  }}>
+    <ListingEditor initialListing={listing} />
+  </Profiler>);
+  fireEvent.change(screen.getByLabelText(/^Title/), { target: { value: "New guitar" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+  expect(leave()).toBe(false);
+  await act(async () => finish());
+  expect(cleanExits[0]).toBe(true);
+  fireEvent.change(screen.getByLabelText(/^Title/), { target: { value: "Another edit" } });
+  expect(leave()).toBe(false);
 });
 
 it("warns about unsaved work on hard navigation, then allows clean exit without prompting", async () => {
