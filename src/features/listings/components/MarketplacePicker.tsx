@@ -4,6 +4,7 @@ import type { PlatformSiteKey } from "../../../domain/listing";
 
 interface MarketplacePickerProps {
   selectedPlatforms: PlatformSiteKey[];
+  disabled?: boolean;
   onToggle: (platform: PlatformSiteKey) => void;
   onContinue: () => void;
 }
@@ -43,6 +44,7 @@ function MarketplaceIcon({ iconPath, label }: { iconPath: string; label: string 
 
 export function MarketplacePicker({
   selectedPlatforms,
+  disabled = false,
   onToggle,
   onContinue,
 }: MarketplacePickerProps) {
@@ -81,7 +83,7 @@ export function MarketplacePicker({
         <span role="status">{selectedPlatforms.length ? selectedPlatforms.length + " selected" : "Select a site to continue"}</span>
         <button
           className="primary-button"
-          disabled={selectedPlatforms.length === 0}
+          disabled={disabled || selectedPlatforms.length === 0}
           onClick={onContinue}
           type="button"
         >

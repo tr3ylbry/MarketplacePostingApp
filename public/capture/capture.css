@@ -1,0 +1,72 @@
+:root {
+  color-scheme: light;
+  font: 100%/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  background: #f5f8fb;
+  color: #0b2036;
+  --ink: #0b2036;
+  --soft: #4b6075;
+  --edge: #c2d0de;
+  --blue: #304ac5;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body, p, h1, h2, fieldset, ol { margin: 0; }
+header { background: var(--ink); color: white; padding-top: env(safe-area-inset-top); }
+header div, main { margin: auto; max-width: 37rem; padding-inline: max(16px, 5%, env(safe-area-inset-left), env(safe-area-inset-right)); }
+header div { display: flex; align-items: center; min-height: 64px; gap: 6px; }
+header img { margin-left: -6px; }
+header strong { letter-spacing: -.04em; font-size: 1.15rem; }
+header span { margin-left: auto; color: #64edd4; font-size: .81rem; font-weight: 600; }
+main { padding-block: 26px max(32px, env(safe-area-inset-bottom)); overflow-wrap: anywhere; }
+h1 { font-size: clamp(1.6rem, 7vw, 2rem); letter-spacing: -.045em; line-height: 1.15; outline: none; }
+h2 { font-size: 1.08rem; margin-top: 28px; }
+p { color: var(--soft); margin-top: 7px; }
+fieldset, ol { border: none; padding: 0; min-width: 0; }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+.actions > * { flex: 1 1 8rem; }
+button, input, .button { color: inherit; font: inherit; border: 1px solid var(--edge); background: white; border-radius: 10px; min-height: 50px; }
+button, .button, summary { font-weight: 620; cursor: pointer; }
+button, .button { position: relative; display: flex; align-items: center; justify-content: center; padding: 10px; gap: 7px; font-size: .96rem; text-decoration: none; text-align: center; }
+.primary { background: var(--blue); color: white; border-color: var(--blue); }
+:disabled:is(button), .button:has(:disabled) { background: #e3e9f2; border-color: transparent; color: #53667c; cursor: default; }
+:focus-visible, .button:focus-within { outline: 3px solid #087665; outline-offset: 3px; }
+@media (hover: hover) {
+  button:enabled:hover, .button:not(:has(:disabled)):hover { box-shadow: 0 0 0 2px #99b1e8; }
+}
+.sr, input[type=file] { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: inherit; }
+.sr { width: 1px; height: 1px; overflow: hidden; }
+svg { width: 21px; height: 21px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+.note, footer { font-size: .86rem; }
+.guide { display: flex; align-items: center; gap: 14px; margin: 24px 0; background: #e1f5f3; padding: 17px 14px; border-radius: 12px; }
+.guide svg { color: #0f5456; width: 22%; height: auto; }
+.guide p { font-size: .9rem; color: #295659; margin-top: 3px; }
+ol:not(:empty) { margin: 12px 0 22px; list-style: none; }
+li { display: grid; grid-template-columns: 68px 1fr auto; align-items: center; gap: 10px; padding-block: 9px; border-bottom: 1px solid #dce3eb; }
+li canvas, li .missing { width: 68px; height: 68px; object-fit: contain; background: #dee7ee; border-radius: 7px; }
+li .missing { padding: 10px 4px; text-align: center; font-size: .75rem; }
+li b, li small { display: block; }
+li b { font-size: .93rem; }
+li:first-child b { color: #006757; }
+li small { font-size: .8rem; color: var(--soft); }
+li button { padding: 0; min-width: 42px; min-height: 44px; font-size: .9rem; background: transparent; border: 0; color: var(--blue); }
+li div:last-child { display: flex; flex-wrap: wrap; justify-content: end; }
+li button:last-child { color: #a41a3b; font-size: 1.45rem; }
+label[for] { display: block; font-weight: 640; }
+input[type=text] { width: 100%; padding: 12px; margin-top: 6px; }
+#pack, #share, #download { width: 100%; margin-top: 16px; }
+#filename { font-weight: 600; color: var(--ink); }
+.privacy { font-size: .92rem; background: #e1f5f3; padding: 14px; margin-top: 18px; color: #135150; }
+#message:not(:empty), #error:not(:empty) { margin-top: 14px; font-weight: 600; }
+#message { color: #006757; }
+#error { color: #a41a3b; }
+footer { border-top: 1px solid #d9e1ea; margin-top: 24px; padding-top: 10px; }
+summary { color: var(--blue); padding-block: 14px; min-height: 44px; }
+@media (max-width: 359px) {
+  .actions > label { font-size: .88rem; flex-flow: column; }
+  li { grid-template-columns: 54px 1fr minmax(76px, 34%); }
+  li canvas, li .missing { width: 54px; height: 54px; }
+}
+@media (min-width: 600px) {
+  header div, main { padding-inline: 28px; }
+  main { padding-top: 42px; }
+}

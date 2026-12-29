@@ -4,7 +4,7 @@ import { parseListingAmount } from "../../../domain/money";
 import { ListingChanges } from "./ListingChanges";
 import { marketplaceTiles } from "./MarketplacePicker";
 import { toFormInput, type SimilarItem } from "../listingFormMapping";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type FormEvent } from "react";
 import {
   type Listing,
   type PlatformSiteKey,
@@ -22,6 +22,9 @@ const exitDescriptions = {
 
 interface ListingFormProps {
   template?: SimilarItem;
+  initialTitle?: string;
+  photoCount?: number;
+  children?: ReactNode;
   busy: boolean;
   uncertainCreate: boolean;
   listing: Listing | null;
@@ -102,15 +105,18 @@ function focusIssue(field: Field) {
 }
 
 export function ListingForm({
-  template, busy, uncertainCreate, listing, latest, onReview, onContinueToPreview,
+  template, initialTitle, children, photoCount = 0, busy, uncertainCreate, listing, latest, onReview, onContinueToPreview,
   initialSelectedPlatforms, onSave, onDelete, onLeave,
 }: ListingFormProps) {
-  const [form, setForm] = useState(() => buildInitialState(listing, initialSelectedPlatforms, template));
+  const [form, setForm] = useState(() => {
+    const fields = buildInitialState(listing, initialSelectedPlatforms, template);
+    return initialTitle && !listing ? { ...fields, title: initialTitle } : fields;
+  });
   const [editingSites, setEditingSites] = useState(false);
   const [reviewed, setReviewed] = useState(false);
   const [validationAttempt, setValidationAttempt] = useState(0);
   const [destination, setDestination] = useState<EditorDestination | null>(null);
-  const [isDirty, setIsDirty] = useState(false);
+  const [isDirty, setIsDirty] = useState(!!initialTitle);
   const [justSaved, setJustSaved] = useState(false);
   const exitDialog = useRef<HTMLDialogElement>(null);
   const cancelExit = useRef<HTMLButtonElement>(null);
@@ -326,6 +332,7 @@ export function ListingForm({
           <p id="marketplace-help">Pick at least one for previews and photo folders. Deselecting keeps your saved details.</p>
         </fieldset>
 
+        {children}
         <form className="listing-form" onSubmit={handleSubmit}>
           <section className="editor-section">
             <div className="editor-heading">
@@ -403,7 +410,7 @@ export function ListingForm({
               {canContinue && <span>Continue to marketplace previews or add photos below.</span>}
             </div>
             <button className={canContinue ? "secondary-button" : "primary-button"} disabled={saveDisabled} type="submit">
-              {listing ? "Save Changes" : "Save Listing"}
+              {listing ? "Save Changes" : photoCount ? `Save listing & upload ${photoCount}` : "Save Listing"}
             </button>
             {canContinue && <button className="primary-button" onClick={onContinueToPreview} type="button">
               Continue
@@ -430,7 +437,7 @@ export function ListingForm({
         </p>
         <div className="modal-actions">
           <button className="primary-button" onClick={() => destination && save(destination)} disabled={saveDisabled} type="button">
-            Save And Exit
+            {photoCount ? `Save, upload ${photoCount} & exit` : "Save And Exit"}
           </button>
           <button className="secondary-button" onClick={() => {
             if (!destination) return;
