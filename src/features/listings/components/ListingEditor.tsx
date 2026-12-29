@@ -10,6 +10,10 @@ import { ListingForm } from "./ListingForm";
 import { MarketplacePicker } from "./MarketplacePicker";
 import { toDomainInput, type SimilarItem } from "../listingFormMapping";
 import type { CreateListingInput } from "../listingFormInput";
+import { CaptureImport } from "./CaptureImport";
+import { CaptureSelection, type PhotoPack } from "./CaptureSelection";
+import { uploadPhotos } from "../photoBatch";
+import { PhotoError } from "../photoError";
 import { ImageGallery } from "./ImageGallery";
 
 export function ListingEditor({ initialListing, template }: { initialListing: Listing | null; template?: SimilarItem }) {
@@ -17,6 +21,16 @@ export function ListingEditor({ initialListing, template }: { initialListing: Li
   const [listing, setListing] = useState(initialListing);
   const [platforms, setPlatforms] = useState<PlatformSiteKey[]>(initialListing?.selectedPlatforms ?? template?.selectedPlatforms ?? []);
   const [choosing, setChoosing] = useState(!initialListing && !template);
+  const [readingPack, setReadingPack] = useState(false);
+  const [pack, setPack] = useState<PhotoPack | null>(null);
+  const [selection, setSelection] = useState<File[]>([]);
+  const [uploadStatus, setUploadStatus] = useState("");
+  const [interrupted, setInterrupted] = useState("");
+  const createUpload = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => {
+    createUpload.current?.abort();
+    createUpload.current = null;
+  }, []);
   const [pending, setPending] = useState(false);
   const saving = useRef(false);
   const [navigating, navigate] = useTransition();
@@ -37,8 +51,8 @@ export function ListingEditor({ initialListing, template }: { initialListing: Li
   const [error, setError] = useState<string | null>(null);
   const failure = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (error || uncertainCreate) failure.current?.focus();
-  }, [error, uncertainCreate]);
+    if (error || uncertainCreate || interrupted) failure.current?.focus();
+  }, [error, uncertainCreate, interrupted]);
 
   function leave(destination: EditorDestination) {
     navigate(() => router.push(editorRoutes[destination]));
@@ -48,6 +62,8 @@ export function ListingEditor({ initialListing, template }: { initialListing: Li
     saving.current = true;
     setPending(true);
     setError(null);
+    const transfer = !listing && selection.length ? new AbortController() : null;
+    createUpload.current = transfer;
     try {
       // Photos are saved through their own actions. Never submit stale names
       // or unrelated metadata in an ordinary listing edit.
@@ -59,10 +75,38 @@ export function ListingEditor({ initialListing, template }: { initialListing: Li
         else setError(result.error);
         return null;
       }
-      setListing(result.data);
+      let persisted = result.data;
+      if (transfer) {
+        // Creation has committed. Never submit another create on photo failure,
+        // even if a finalize reply was lost. Recover on the saved listing.
+        if (transfer.signal.aborted) return null;
+        let confirmed = 0;
+        try {
+          setUploadStatus("Preparing photos…");
+          await uploadPhotos(result.data, selection, transfer.signal, setUploadStatus, next => {
+            if (next.id !== result.data.id || needsReview(result.data, next)) {
+              throw new PhotoError("The saved listing changed during upload.");
+            }
+            persisted = next;
+            confirmed++;
+          });
+          if (confirmed < selection.length) throw new PhotoError(`Upload stopped. ${confirmed} of ${selection.length} photos saved.`);
+        } catch (error) {
+          if (createUpload.current !== transfer) return null;
+          setListing(persisted);
+          setInterrupted(error instanceof PhotoError ? error.message : "Could not confirm all photos.");
+          return null;
+        }
+        // Stopping during the last finalize can still leave every photo saved.
+        // Only unmount (not a late cancellation) should skip navigation here.
+        if (createUpload.current !== transfer) return null;
+      }
+      setListing(persisted);
+      setPack(null);
+      setSelection([]);
       if (exit) leave(exit);
       else if (!listing) navigate(() => router.replace(`/listings/${encodeURIComponent(result.data.id)}/edit`));
-      return result.data;
+      return persisted;
     } catch {
       // A lost reply does not tell us whether the insert committed. Unlike
       // versioned updates, a second create would issue another listing ID.
@@ -70,6 +114,8 @@ export function ListingEditor({ initialListing, template }: { initialListing: Li
       else setError("Save unconfirmed. Your edits are still here. Check the latest copy in inventory before saving again.");
       return null;
     } finally {
+      createUpload.current = null;
+      setUploadStatus("");
       saving.current = false;
       setPending(false);
     }
@@ -84,7 +130,24 @@ export function ListingEditor({ initialListing, template }: { initialListing: Li
     } catch { setError("Deletion unconfirmed. Check inventory before trying again."); }
     finally { setPending(false); }
   }
-  if (choosing) return <MarketplacePicker selectedPlatforms={platforms} onToggle={platform => setPlatforms(current => current.includes(platform) ? current.filter(value => value !== platform) : [...current, platform])} onContinue={() => setChoosing(false)} />;
+  if (interrupted && listing) return <section ref={failure} role="alert" tabIndex={-1} className="panel">
+    <h2>Listing saved. Check your photos.</h2>
+    <p>{interrupted}</p>
+    <p>Check the gallery before uploading again. Open the pack there and select only the missing photos.</p>
+    <a href={`/listings/${encodeURIComponent(listing.id)}/edit#listing-photos`}>Review saved photos</a>
+  </section>;
+
+  if (choosing) return <>
+    <MarketplacePicker selectedPlatforms={platforms} disabled={readingPack}
+      onToggle={platform => setPlatforms(current => current.includes(platform)
+        ? current.filter(value => value !== platform) : [...current, platform])}
+      onContinue={() => setChoosing(false)} />
+    <CaptureImport disabled={readingPack} onChanging={setReadingPack} onImport={batch => {
+      setPack(batch);
+      setSelection(batch.files);
+      setChoosing(false);
+    }} />
+  </>;
   return <>
     {(uncertainCreate || error) && <div ref={failure} tabIndex={-1} className="editor-failure" role="alert">
       {uncertainCreate ? <>
@@ -97,9 +160,16 @@ export function ListingEditor({ initialListing, template }: { initialListing: Li
         </button>
       </> : error}
     </div>}
-    {pending ? <p role="status">Saving changes…</p> : null}
+    {uploadStatus ? <div className="panel capture-progress">
+      <p role="status">Listing saved. {uploadStatus}</p>
+      <button className="secondary-button" type="button" onClick={() => {
+        createUpload.current?.abort();
+        setUploadStatus("Stopping uploads. A photo already saving may still finish.");
+      }}>Stop uploads</button>
+    </div> : pending ? <p role="status">Saving changes…</p> : null}
     <fieldset disabled={pending || navigating || changingPhotos} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
-      <ListingForm template={template} busy={pending || navigating || changingPhotos} uncertainCreate={uncertainCreate} listing={listing} latest={changingPhotos ? null : latest}
+      <ListingForm initialTitle={pack?.label} photoCount={selection.length}
+        template={template} busy={pending || navigating || changingPhotos} uncertainCreate={uncertainCreate} listing={listing} latest={changingPhotos ? null : latest}
         onReview={apply => {
           if (apply && latest) setListing(latest);
           setLatest(null);
@@ -107,7 +177,10 @@ export function ListingEditor({ initialListing, template }: { initialListing: Li
         }} initialSelectedPlatforms={platforms}
         onSave={save} onDelete={remove}
         onContinueToPreview={() => { if (listing) navigate(() => router.push(`/listings/${encodeURIComponent(listing.id)}`)); }}
-        onLeave={leave} />
+        onLeave={leave}>
+        {pack && !listing && <CaptureSelection pack={pack} selected={selection} onSelect={setSelection}
+          onClear={() => { setPack(null); setSelection([]); }} />}
+      </ListingForm>
     </fieldset>
     {listing ? <ImageGallery listing={listing} onChange={photoChanged} onChanging={setChangingPhotos} disabled={blocked || !!latest} /> : null}
   </>;

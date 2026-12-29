@@ -7,6 +7,8 @@ import { imageName, MAX_IMAGE_COUNT, type ListingImage } from "../../../domain/l
 import { removeImageAction, reorderImagesAction } from "../../../app/listings/imageActions";
 import { PhotoError } from "../photoError";
 import { uploadPhotos } from "../photoBatch";
+import { CaptureImport } from "./CaptureImport";
+import { CaptureSelection, type PhotoPack } from "./CaptureSelection";
 import "./photo.css";
 
 export function imageReadPath(listingId: string, imageId: string) {
@@ -25,6 +27,9 @@ function PrivatePhoto({ image, label }: { image: ListingImage; label: string }) 
 }
 
 export function ImageGallery({ listing, onChange, onChanging, disabled = false }: { listing: Listing; onChange?: (listing: Listing) => void; onChanging?: (busy: boolean) => void; disabled?: boolean }) {
+  const [readingPack, setReadingPack] = useState(false);
+  const [pack, setPack] = useState<PhotoPack | null>(null);
+  const [selection, setSelection] = useState<File[]>([]);
   const [ready, setReady] = useState(false);
   // Server-rendered controls must not accept files before handlers are attached.
   useEffect(() => { setReady(true); }, []);
@@ -73,7 +78,7 @@ export function ImageGallery({ listing, onChange, onChanging, disabled = false }
   }
   const cover = images.find(image => image.source.kind === "vercel-blob");
   async function run(operation: (signal: AbortSignal) => Promise<string>, isUpload = false) {
-    if (!ready || disabled || !onChange || changeOperation.current || bundleOperation.current) return;
+    if (readingPack || !ready || disabled || !onChange || changeOperation.current || bundleOperation.current) return;
     const controller = new AbortController();
     changeOperation.current = controller;
     onChanging?.(true);
@@ -182,7 +187,7 @@ export function ImageGallery({ listing, onChange, onChanging, disabled = false }
     {bundling ? <button type="button" className="secondary-button" onClick={() => bundleOperation.current?.controller.abort()}>Cancel photo bundle</button> : null}
     <p role="status">{status}</p>
     {error ? <p role="alert">{error}</p> : null}
-    <fieldset disabled={!ready || disabled || busy}>
+    <fieldset disabled={!ready || disabled || busy || readingPack}>
       {onChange && <label className="photo-drop" data-dragging={dragging}
         onDragOver={event => {
           event.preventDefault();
@@ -204,6 +209,19 @@ export function ImageGallery({ listing, onChange, onChanging, disabled = false }
           }} />
         <span id="photo-input-limits">JPEG, PNG or WebP · 10 MiB each. HEIC/HEIF converts to JPEG.</span>
       </label>}
+      {onChange && (pack ? <>
+        <CaptureSelection existing pack={pack} selected={selection}
+          onSelect={setSelection} onClear={() => { setSelection([]); setPack(null); }} />
+        {selection.length > MAX_IMAGE_COUNT - images.length &&
+          <p role="alert">Too many photos selected. Remaining slots: {MAX_IMAGE_COUNT - images.length}.</p>}
+        <button type="button" className="primary-button"
+          disabled={!selection.length || selection.length > MAX_IMAGE_COUNT - images.length} onClick={() => {
+          upload(selection);
+          setPack(null);
+          setSelection([]);
+        }}>Upload selected photos ({selection.length})</button>
+      </> : <CaptureImport existing disabled={!ready || disabled || busy}
+        onChanging={setReadingPack} onImport={setPack} />)}
       {!images.length && <p>No photos yet.{!onChange && " Edit this listing to add photos."}</p>}
       {cover && !listing.selectedPlatforms.length &&
         <p>Select a marketplace in the editor and save to download a photo bundle.</p>}

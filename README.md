@@ -12,6 +12,8 @@ V1 includes an eBay preview. Automated eBay submission and photo transfer are de
 
 **Start with the [system architecture guide](docs/architecture.md)** for the system map, database model, security boundaries and integration lifecycle. This README covers development and operations; the [Reverb guide](docs/reverb-drafts.md) covers provider-specific behavior. Stage 7 documents the implemented foundation without adding runtime features.
 
+**[Take photos on your phone](docs/photo-first-capture.md)** · Group photos by item in Capture, transfer one file, then finish your listing on the computer.
+
 ## One listing, several marketplaces
 
 1. Open a saved listing and choose **Edit listing**. Select the destinations for local previews and photo folders. Save changes before downloading. Switching destinations keeps the other fields, stored photos and existing marketplace links.
